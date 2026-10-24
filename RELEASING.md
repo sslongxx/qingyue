@@ -1,0 +1,104 @@
+# 发布与签名
+
+Android 要求**同一个应用的所有版本用同一把密钥签名**，否则新版本装不上去（只能先卸载，
+用户数据一起没）。所以签名密钥是发布环节里最不能丢的东西。
+
+## 仓库里为什么没有 keystore
+
+`keystore/`、`*.jks`、`*.keystore`、`pass.txt` 都在 `.gitignore` 里。
+
+原因很直接：**拿到密钥的人可以签出和你一模一样的「官方更新」**，把恶意代码推给已经装了
+你应用的用户。把 keystore 和密码提交到公开仓库，等于把更新通道交出去。
+
+## 本机签名（默认方式）
+
+直接 `bash build.sh` 即可，脚本按这个顺序找密钥：
+
+1. 环境变量 `KS`（推荐给 CI / 多密钥场景）；
+2. 仓库下的 `keystore/pdfviewer.jks`（本机开发用，**不进 Git**）；
+3. `~/.config/pdfviewer/pdfviewer.jks`。
+
+密码同理：`KS_PASS` 环境变量 → `keystore/pass.txt` → `~/.config/pdfviewer/pass.txt`。
+
+首次在干净环境构建时，脚本会自动生成一把新密钥，密码写在 `~/.config/pdfviewer/pass.txt`：
+
+```bash
+bash build.sh
+# 首次构建：已生成签名密钥 /home/xxx/.config/pdfviewer/pdfviewer.jks
+```
+
+**马上备份**这两个文件（密码管理器 / 加密 U 盘 / 另一台机器）：
+
+```
+~/.config/pdfviewer/pdfviewer.jks
+~/.config/pdfviewer/pass.txt
+```
+
+密钥丢了不是「重新生成一把」就能解决的：已经安装的用户必须卸载重装。
+
+也可以显式指定，完全不依赖默认路径：
+
+```bash
+KS=/path/to/my.jks KS_PASS='...' KS_ALIAS=pdfviewer bash build.sh
+```
+
+只想编译、不签名（CI 检查、调试）：
+
+```bash
+SIGN=0 bash build.sh     # 产出 dist/pdfviewer-vX.Y-unsigned.apk
+```
+
+## 发布一次新版
+
+1. 改版本号：`build.sh` 顶部的 `VERSION_CODE` / `VERSION_NAME`，以及
+   `AndroidManifest.xml` 的 `android:versionCode` / `android:versionName`（两处要一致）。
+2. 构建：`bash build.sh`。
+3. 记下两个指纹（构建日志里会打印）：
+
+   ```bash
+   sha256sum dist/pdfviewer-vX.Y.apk          # 文件指纹
+   apksigner verify --print-certs dist/pdfviewer-vX.Y.apk | grep SHA-256
+   ```
+
+4. 把 APK 传到 **GitHub Releases**（仓库里不放二进制），Release 说明里写：
+   - 版本号与更新内容（对应 CHANGELOG）；
+   - APK 的 SHA-256；
+   - 签名证书的 SHA-256 指纹（重点：这是判断「是不是官方包」的依据）。
+
+## 用户怎么确认下载的是官方包
+
+```bash
+sha256sum pdfviewer-vX.Y.apk
+apksigner verify --print-certs pdfviewer-vX.Y.apk
+```
+
+证书指纹应当和每个 Release 说明里公布的一致，并且历次版本都相同。
+
+当前这台机器上的密钥指纹（示例，发布时以实际为准）：
+
+```
+证书 SHA-256: 85ba51e8847cacfd5c2b72d56bb81bfe4909486a0dcb86e55547a96116ee89f4
+```
+
+## 关于 GitHub Actions
+
+仓库目前**没有**内置 CI：`build.sh` 是为 aarch64 的 Termux 环境写的（本机 aapt2 + 纯 Java
+d8/apksigner），而 GitHub 的 runner 是 x86_64，需要换成 SDK build-tools 里的 aapt2/d8 才能跑。
+
+以后要加自动化构建，思路是：
+
+- workflow 里用 `sdkmanager` 装 `build-tools`，把 `build.sh` 里的工具路径参数化；
+- keystore 转 base64 存到仓库 **Secrets**（`KEYSTORE_BASE64`），密码存 `KEYSTORE_PASS`；
+- job 里解码 keystore、构建、`apksigner sign`，把 APK 作为 artifact 上传；
+- 千万不要把 keystore 直接写进 workflow 或仓库文件。
+
+## 换密钥？
+
+只有一种情况值得换：**密钥已经泄露**。
+
+换的代价是所有已安装用户必须卸载重装（阅读位置等本地设置会丢）。真到那一步：
+
+1. 立刻发公告说明；
+2. 用新密钥构建，版本号继续递增；
+3. 新包换个包名或明确标注「需卸载旧版」；
+4. 在 Release 说明里更新新的证书指纹。

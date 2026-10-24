@@ -1,0 +1,466 @@
+package com.sslongxxpdf.viewer;
+
+import android.graphics.Paint;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+
+/**
+ * TXT 文档：分块读取 + 按宽度自动换行，只为「行」建索引，不把全文留在内存里。
+ *
+ * 结构：
+ *   · {@code lineStart/lineEnd}：每个显示行的字符区间（相对「解码后的字符流」的全局偏移）；
+ *   · {@code chunk*}：每块字节区间的起始字符偏移，行文本按需回读该块并解码；
+ *   · 块边界只落在换行之后，所以任何一块都能独立解码，不会切坏多字节字符。
+ *
+ * 这样打开 100 MB 的 txt 也只会占「行索引 + 少量块缓存」的内存；
+ * 换字号 / 转屏需要重新排版时，重扫一遍文件即可（后台线程，可取消）。
+ */
+final class TxtDocument {
+
+    interface Progress {
+        void onProgress(int percent);
+    }
+
+    /** 每次读文件的字节数；块边界会往后挪到最近一个换行之后。 */
+    private static final int CHUNK_BYTES = 192 * 1024;
+    /** 行索引上限：再多就停下来（宁可只显示前一部分，也不能把内存吃光）。 */
+    private static final int MAX_LINES = 2_000_000;
+    /** 一整行超过这个字节数还没遇到换行时，强行切开（防止单行文件把缓冲撑爆）。 */
+    private static final int MAX_CARRY = 4 * 1024 * 1024;
+
+    private final File file;
+    private long length;
+    private Charset charset = Charset.forName("UTF-8");
+    private boolean utf16;
+    private long dataStart;               // 跳过 BOM 后的数据起点
+
+    private int[] lineStart = new int[2048];
+    private int[] lineEnd = new int[2048];
+    private int lineCount;
+    private int totalChars;
+
+    private int[] chunkChar = new int[256];
+    private long[] chunkByteStart = new long[256];
+    private long[] chunkByteEnd = new long[256];
+    private int chunkCount;
+
+    private int cachedChunk = -1;
+    private String cachedChunkText;
+    private int prevChunk = -1;
+    private String prevChunkText;
+
+    volatile boolean cancelled;
+    /** 文件太长，只索引了前 MAX_LINES 行。 */
+    private boolean truncated;
+
+    TxtDocument(File f) {
+        file = f;
+        length = f.length();
+    }
+
+    boolean isReady() {
+        return lineCount > 0;
+    }
+
+    int lineCount() {
+        return lineCount;
+    }
+
+    boolean isTruncated() {
+        return truncated;
+    }
+
+    File file() {
+        return file;
+    }
+
+    long byteLength() {
+        return length;
+    }
+
+    /** 探测编码：BOM > UTF-8 合法性检测 > GB18030。 */
+    private void detectCharset(RandomAccessFile raf) throws IOException {
+        byte[] head = new byte[(int) Math.min(64 * 1024, length)];
+        raf.seek(0);
+        raf.readFully(head);
+        int n = head.length;
+        dataStart = 0;
+        if (n >= 3 && (head[0] & 0xFF) == 0xEF && (head[1] & 0xFF) == 0xBB
+                && (head[2] & 0xFF) == 0xBF) {
+            charset = Charset.forName("UTF-8");
+            dataStart = 3;
+            return;
+        }
+        if (n >= 2 && (head[0] & 0xFF) == 0xFF && (head[1] & 0xFF) == 0xFE) {
+            charset = Charset.forName("UTF-16LE");
+            utf16 = true;
+            dataStart = 2;
+            return;
+        }
+        if (n >= 2 && (head[0] & 0xFF) == 0xFE && (head[1] & 0xFF) == 0xFF) {
+            charset = Charset.forName("UTF-16BE");
+            utf16 = true;
+            dataStart = 2;
+            return;
+        }
+        // 无 BOM：先严格按 UTF-8 试解码，失败就当 GB18030（兼容 GBK/GB2312）
+        CharsetDecoder dec = Charset.forName("UTF-8").newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        try {
+            dec.decode(ByteBuffer.wrap(head));
+            charset = Charset.forName("UTF-8");
+        } catch (CharacterCodingException e) {
+            // 含大量 0 字节、且长度是偶数 → 多半是没有 BOM 的 UTF-16
+            if (looksLikeUtf16(head)) {
+                charset = Charset.forName("UTF-16LE");
+                utf16 = true;
+            } else {
+                charset = Charset.forName("GB18030");
+            }
+        }
+    }
+
+    private static boolean looksLikeUtf16(byte[] b) {
+        if (b.length < 16) return false;
+        int zeros = 0;
+        for (int i = 1; i < b.length; i += 2) {
+            if (b[i] == 0) zeros++;
+        }
+        return zeros > b.length / 4;
+    }
+
+    /**
+     * 建立行索引。{@code width} 是排版宽度（px），{@code paint} 的 textSize 已设为字号。
+     *
+     * @return false 表示中途被取消（调用方应丢弃结果）
+     */
+    boolean build(Paint paint, float width, Progress progress) {
+        cancelled = false;
+        if (width < 1f) width = 1f;
+        lineCount = 0;
+        totalChars = 0;
+        chunkCount = 0;
+        cachedChunk = -1;
+        cachedChunkText = null;
+        prevChunk = -1;
+        prevChunkText = null;
+
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(file, "r");
+            detectCharset(raf);
+            length = raf.length();
+
+            byte[] buf = new byte[CHUNK_BYTES];
+            java.io.ByteArrayOutputStream carry = new java.io.ByteArrayOutputStream();
+            long cursor = dataStart;
+            long chunkStartByte = dataStart;
+            int lastPercent = -1;
+
+            while (cursor < length) {
+                if (cancelled) return false;
+                int want = (int) Math.min(CHUNK_BYTES, length - cursor);
+                raf.seek(cursor);
+                raf.readFully(buf, 0, want);
+                cursor += want;
+
+                // 找出「最后一个完整换行之后」的位置：块边界只落在换行后，
+                // 这样每一块都能独立解码，不会把多字节字符切成两半。
+                int cut = lastNewlineEnd(buf, want);
+
+                if (cut > 0) {
+                    if (carry.size() > 0) {
+                        carry.write(buf, 0, cut);
+                        byte[] block = carry.toByteArray();
+                        carry.reset();
+                        carry.write(buf, cut, want - cut);
+                        if (!consumeBlock(block, chunkStartByte, cursor - carry.size(),
+                                paint, width)) {
+                            return false;
+                        }
+                    } else {
+                        byte[] block = new byte[cut];
+                        System.arraycopy(buf, 0, block, 0, cut);
+                        carry.write(buf, cut, want - cut);
+                        if (!consumeBlock(block, chunkStartByte, cursor - carry.size(),
+                                paint, width)) {
+                            return false;
+                        }
+                    }
+                    chunkStartByte = cursor - carry.size();
+                } else {
+                    // 这一段里没有换行：先攒着，攒到上限再强行切
+                    carry.write(buf, 0, want);
+                    if (carry.size() >= MAX_CARRY) {
+                        byte[] grown = carry.toByteArray();
+                        int safe = safeCut(grown, grown.length);
+                        if (safe <= 0) safe = grown.length;
+                        byte[] block = new byte[safe];
+                        System.arraycopy(grown, 0, block, 0, safe);
+                        carry.reset();
+                        carry.write(grown, safe, grown.length - safe);
+                        if (!consumeBlock(block, chunkStartByte, cursor - carry.size(),
+                                paint, width)) {
+                            return false;
+                        }
+                        chunkStartByte = cursor - carry.size();
+                    }
+                }
+
+                if (progress != null) {
+                    int pct = (int) Math.min(100,
+                            (cursor - dataStart) * 100 / Math.max(1, length - dataStart));
+                    if (pct != lastPercent) {
+                        lastPercent = pct;
+                        progress.onProgress(pct);
+                    }
+                }
+                if (lineCount >= MAX_LINES) {
+                    truncated = cursor < length;
+                    break;
+                }
+            }
+
+            if (!cancelled && carry.size() > 0) {
+                consumeBlock(carry.toByteArray(), chunkStartByte, length, paint, width);
+            }
+            if (lineCount == 0) {
+                // 空文件也要有一行，否则什么都不显示
+                addLine(0, 0);
+            }
+            return !cancelled;
+        } catch (Throwable t) {
+            if (lineCount == 0) addLine(0, 0);
+            return !cancelled;
+        } finally {
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    /** 最后一个换行符之后的位置（UTF-16 时连同换行符的第二个字节一起切）。 */
+    private int lastNewlineEnd(byte[] b, int n) {
+        if (utf16) {
+            for (int i = n - 2; i >= 0; i -= 2) {
+                if (b[i] == 0x0A || b[i + 1] == 0x0A) return i + 2;
+            }
+            return 0;
+        }
+        for (int i = n - 1; i >= 0; i--) {
+            if (b[i] == 0x0A) return i + 1;
+        }
+        return 0;
+    }
+
+    /** 没有换行时找一个不会切坏多字节字符的位置。 */
+    private int safeCut(byte[] b, int n) {
+        if (utf16) return n & ~1;
+        int i = n;
+        while (i > 0 && (b[i - 1] & 0xC0) == 0x80) i--;   // 回退过 UTF-8 续字节
+        return i > 0 ? i : n;
+    }
+
+    private boolean consumeBlock(byte[] block, long byteStart, long byteEnd,
+                                 Paint paint, float width) {
+        if (cancelled) return false;
+        String text = new String(block, charset);
+        if (text.isEmpty()) return true;
+
+        // 记录块：渲染时按字符偏移回读这一块
+        if (chunkCount == chunkChar.length) {
+            chunkChar = grow(chunkChar);
+            chunkByteStart = grow(chunkByteStart);
+            chunkByteEnd = grow(chunkByteEnd);
+        }
+        chunkChar[chunkCount] = totalChars;
+        chunkByteStart[chunkCount] = byteStart;
+        chunkByteEnd[chunkCount] = byteEnd;
+        chunkCount++;
+
+        int base = totalChars;
+        int n = text.length();
+        int i = 0;
+        while (i < n) {
+            int nl = text.indexOf('\n', i);
+            int end = nl < 0 ? n : nl;
+            int segEnd = end;
+            if (segEnd > i && text.charAt(segEnd - 1) == '\r') segEnd--;
+            wrapParagraph(text, i, segEnd, base, paint, width);
+            if (nl < 0) break;
+            i = nl + 1;
+            if (lineCount >= MAX_LINES) {
+                truncated = true;
+                break;
+            }
+        }
+        totalChars += n;
+        return !cancelled;
+    }
+
+    /** 把一段（不含换行）按宽度折成若干显示行。 */
+    private void wrapParagraph(String text, int start, int end, int base,
+                               Paint paint, float width) {
+        if (start >= end) {
+            addLine(base + start, base + start);
+            return;
+        }
+        int p = start;
+        // 每次只量一小段：直接对整段 breakText 是 O(n²)，几万行的长段会卡死。
+        // 256 字对正常字号足够放一行；放不下说明字号极小，再扩到 4096 重试。
+        final int window = 256;
+        while (p < end && lineCount < MAX_LINES) {
+            int limit = Math.min(end, p + window);
+            int fit = paint.breakText(text, p, limit, true, width, null);
+            if (fit == limit - p && limit < end) {
+                limit = Math.min(end, p + 4096);
+                fit = paint.breakText(text, p, limit, true, width, null);
+            }
+            if (fit <= 0) fit = 1;
+            if (fit > end - p) fit = end - p;
+
+            int cut = p + fit;
+            // 不要在英文单词中间断行：往回退到最近的空白
+            if (cut < end && isWordChar(text.charAt(cut - 1)) && isWordChar(text.charAt(cut))) {
+                int back = cut - 1;
+                int min = Math.max(p + 1, cut - 200);
+                while (back > min && text.charAt(back) != ' ' && text.charAt(back) != '\t') back--;
+                if (back > p && back < cut) cut = back;
+            }
+            // 中文标点不落行首：能塞进去就塞进上一行
+            if (cut < end && isNoLineStart(text.charAt(cut))) {
+                float used = paint.measureText(text, p, cut);
+                if (used + paint.measureText(text, cut, cut + 1) <= width * 1.02f) cut++;
+            }
+            // 不要把 emoji 之类的代理对劈成两半
+            if (cut < end && Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
+            if (cut <= p) cut = p + 1;
+
+            addLine(base + p, base + cut);
+            p = cut;
+        }
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    }
+
+    private static boolean isNoLineStart(char c) {
+        return "，。、；：！？)]}）”’》」』】…—".indexOf(c) >= 0;
+    }
+
+    private void addLine(int start, int end) {
+        if (lineCount == lineStart.length) {
+            lineStart = grow(lineStart);
+            lineEnd = grow(lineEnd);
+        }
+        lineStart[lineCount] = start;
+        lineEnd[lineCount] = end;
+        lineCount++;
+    }
+
+    private static int[] grow(int[] a) {
+        int[] b = new int[a.length * 2];
+        System.arraycopy(a, 0, b, 0, a.length);
+        return b;
+    }
+
+    private static long[] grow(long[] a) {
+        long[] b = new long[a.length * 2];
+        System.arraycopy(a, 0, b, 0, a.length);
+        return b;
+    }
+
+    // ------------------------------------------------------------ 按需取文本
+
+    /** 第 index 行（0 起）的文本；跨块时拼接。 */
+    String lineText(int index) {
+        if (index < 0 || index >= lineCount) return "";
+        int s = lineStart[index];
+        int e = lineEnd[index];
+        if (s >= e) return "";
+        int c = chunkOf(s);
+        if (c < 0) return "";
+        String t = chunkText(c);
+        int from = s - chunkChar[c];
+        int to = e - chunkChar[c];
+        if (from < 0 || from >= t.length()) return "";
+        if (to <= t.length()) return t.substring(from, to);
+
+        StringBuilder sb = new StringBuilder(t.length() - from + 64);
+        sb.append(t, from, t.length());
+        int need = to - t.length();
+        for (int k = c + 1; k < chunkCount && need > 0; k++) {
+            String u = chunkText(k);
+            int take = Math.min(need, u.length());
+            sb.append(u, 0, take);
+            need -= take;
+        }
+        return sb.toString();
+    }
+
+    /** 字符偏移落在哪一块（二分；块按字符偏移单调递增）。 */
+    private int chunkOf(int charPos) {
+        int lo = 0;
+        int hi = chunkCount - 1;
+        int best = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (chunkChar[mid] <= charPos) {
+                best = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return best;
+    }
+
+    /** 最近用过的块做单块缓存：顺序阅读时每次翻页通常只碰 1–2 块。 */
+    private String chunkText(int index) {
+        if (index == cachedChunk && cachedChunkText != null) return cachedChunkText;
+        if (index == prevChunk && prevChunkText != null) {
+            // 视口跨两块时会在两块之间来回取，留两个槽省掉反复开文件
+            int c = cachedChunk;
+            String t = cachedChunkText;
+            cachedChunk = index;
+            cachedChunkText = prevChunkText;
+            prevChunk = c;
+            prevChunkText = t;
+            return cachedChunkText;
+        }
+        byte[] data = new byte[(int) Math.max(0, chunkByteEnd[index] - chunkByteStart[index])];
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(file, "r");
+            raf.seek(chunkByteStart[index]);
+            raf.readFully(data);
+            prevChunk = cachedChunk;
+            prevChunkText = cachedChunkText;
+            cachedChunk = index;
+            cachedChunkText = new String(data, charset);
+            return cachedChunkText;
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+}

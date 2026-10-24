@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  minSdk 28 > 26，所有目标设备都支持自适应图标，因此只需此一份。
+
+  前景：res/mipmap-*/ic_launcher_foreground.png（由 tools/make_launcher_icon.py
+  从 docs/icon-source.png 生成，图案居中占 108dp 画布的 80%，四周透明）；
+  背景：卡片底色，和前景里那圈留白同色，启动器用非圆形遮罩时也不会露边。
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/icon_bg" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>

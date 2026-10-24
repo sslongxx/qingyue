@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 日间主题（默认）：布局里统一用 ?android:attr 取色，切主题即自动适配 -->
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#FF1565C0</item>
+        <item name="android:windowBackground">#FFFFFFFF</item>
+    </style>
+
+    <!-- 夜间主题 -->
+    <style name="AppTheme.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FF64B5F6</item>
+        <item name="android:windowBackground">#FF121212</item>
+    </style>
+</resources>

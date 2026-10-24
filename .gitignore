@@ -1,0 +1,19 @@
+# 构建产物（APK 发到 GitHub Releases，不放仓库）
+dist/
+build/
+*.apk
+*.idsig
+
+# 签名材料：绝不提交（见 RELEASING.md）
+keystore/
+*.jks
+*.keystore
+pass.txt
+
+# 编辑器 / 系统
+.idea/
+*.iml
+.gradle/
+local.properties
+.DS_Store
+Thumbs.db
