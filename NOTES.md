@@ -138,7 +138,7 @@ v1.0 把缩放吸附到 {1x, 1.5x, 2x, 3x}，用户捏到 1.2x 松手就跳回 1
 ## 五、docx 解析、渲染（与 v2.7.0 已删除的写回）
 
 > **v2.7.0 起 docx 不再支持编辑**：`DocxEditSession` / `DocxWriter` / `DocxSaver`
-> 及 Activity 里的编辑流程已删除（取回见 `dist/pdfviewer-docx-edit-removed-v2.6.7.zip`）。
+> 及 Activity 里的编辑流程已删除（取回见 `docs/docx-edit-removed-v2.6.7.zip`）。
 > 下面 11–15 条是当年的记录，真要恢复写回时再照着重踩一遍。
 
 ### 11. 判断"这段要不要改"不能用 `topLevel`
@@ -799,7 +799,7 @@ minSdk 26 起真机都走 `mipmap-anydpi-v26/ic_launcher.xml`，所以设备的�
     `dist/*.tar.lz4` 只是发布 APK 的压缩副本，**不是源码归档**；v2.6.x 在 `dist` 里也没有
     源码 zip（`pdfviewer-src-*.zip` 只到 v1.8）。需要找回被删的代码时不要自己拆归档、
     不要靠猜，开口要就行。
-    v2.7.0 删掉的编辑管线另存了一份 `dist/pdfviewer-docx-edit-removed-v2.6.7.zip`
+    v2.7.0 删掉的编辑管线另存了一份 `docs/docx-edit-removed-v2.6.7.zip`
     （只有 `DocxEditSession` / `DocxWriter` / `DocxSaver` / `DocxEditProbe` 四个文件，不是整份工程）。
 18. **构建前先把版本号改好**：`build.sh` 会无条件覆盖 `dist/qingyue-v<当前版本>.apk`，
     只改代码不改版本，就会把已发布的同名 APK 冲掉（v2.7.0 开发时真发生过一次，
