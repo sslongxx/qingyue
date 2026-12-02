@@ -9,7 +9,7 @@
 不联网、没有广告、不依赖任何第三方库，装完就能离线用。安装包 290 KB 左右，**Android 8.0 及以上**都能装。
 
 - 最新版本：v2.8.1
-- 下载：[dist/qingyue-v2.8.1.apk](dist/qingyue-v2.8.1.apk)（GitHub 仓库的 Releases 页面也会放）
+- 下载：[Releases 页面](https://github.com/sslongxx/qingyue/releases/latest)（APK 不进仓库，见 RELEASING.md）
 - 包名：`com.QingYue.viewer`
 - 支持：PDF / docx / PPTX / txt / EPUB
 

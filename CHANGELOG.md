@@ -117,7 +117,7 @@ minSdk 26 起真机都走 `mipmap-anydpi-v26` 的自适应图标，旧 PNG 在�
 
 ### 想恢复编辑怎么办
 
-删掉的文件打包在 [dist/pdfviewer-docx-edit-removed-v2.6.7.zip](dist/pdfviewer-docx-edit-removed-v2.6.7.zip)；
+删掉的文件打包在 [docs/docx-edit-removed-v2.6.7.zip](docs/docx-edit-removed-v2.6.7.zip)；
 **用户手里还有 v2.6.7 的完整源码备份，要恢复直接要**。恢复后需要重新接上
 `ReaderActivity` 的保存流程，并在真机走一遍"改文字→另存为→回读"。
 
