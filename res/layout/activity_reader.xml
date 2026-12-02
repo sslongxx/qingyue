@@ -1,21 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  阅读页（v2.6）：顶部一条悬浮胶囊（文件名 / 页码 / 三个图标），底部一条调节胶囊。
+  原来的「跳页 / 锁定 / 关闭 / 编辑」都收进 ⋯ 浮层面板里，顶栏因此不再拥挤。
+-->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?android:attr/colorBackground">
+    android:background="?attr/pageBg">
 
-    <com.sslongxxpdf.viewer.PdfPageView
+    <com.QingYue.viewer.PdfPageView
         android:id="@+id/pageView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <com.sslongxxpdf.viewer.DocxView
+    <com.QingYue.viewer.DocxView
         android:id="@+id/docxView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="gone" />
 
-    <com.sslongxxpdf.viewer.TxtView
+    <com.QingYue.viewer.TxtView
         android:id="@+id/txtView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -32,151 +36,148 @@
         android:textSize="15sp"
         android:visibility="gone" />
 
+    <!-- 顶部悬浮胶囊 -->
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="46dp"
         android:layout_gravity="top"
-        android:background="@color/bar_bg"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="26dp"
+        android:layout_marginEnd="12dp"
+        android:background="@drawable/reader_bar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="6dp">
+        android:paddingStart="18dp"
+        android:paddingEnd="6dp">
 
         <TextView
             android:id="@+id/fileName"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:ellipsize="middle"
+            android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/bar_text"
-            android:textSize="14sp" />
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="13.5sp" />
 
         <TextView
             android:id="@+id/pageInfo"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="8dp"
-            android:paddingEnd="4dp"
-            android:textColor="@color/bar_text"
-            android:textSize="13sp" />
+            android:layout_height="26dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/reader_pill_bg"
+            android:gravity="center"
+            android:minWidth="62dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="?android:attr/colorAccent"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnMore"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/more"
-            android:textAllCaps="false"
-            android:textColor="@color/bar_text"
-            android:textSize="15sp"
-            android:visibility="gone" />
+        <ImageButton
+            android:id="@+id/btnOverview"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="4dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/overview"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_grid"
+            android:tint="?android:attr/textColorSecondary" />
 
-        <Button
-            android:id="@+id/btnJump"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/jump"
-            android:textAllCaps="false"
-            android:textColor="@color/bar_text"
-            android:textSize="13sp" />
-
-        <Button
+        <ImageButton
             android:id="@+id/btnNight"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/night"
-            android:textAllCaps="false"
-            android:textColor="@color/bar_text"
-            android:textSize="13sp" />
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/night"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_moon"
+            android:tint="?android:attr/textColorSecondary" />
 
-        <Button
-            android:id="@+id/btnEdit"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/edit"
-            android:textAllCaps="false"
-            android:textColor="@color/bar_text"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <Button
-            android:id="@+id/btnLock"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/lock_zoom"
-            android:textAllCaps="false"
-            android:textColor="@color/bar_text"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
-        <Button
-            android:id="@+id/btnClose"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="?android:attr/selectableItemBackground"
-            android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/close"
-            android:textAllCaps="false"
-            android:textColor="@color/bar_text"
-            android:textSize="13sp" />
+        <ImageButton
+            android:id="@+id/btnMore"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginEnd="2dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/more"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_dots"
+            android:tint="?android:attr/textColorSecondary" />
     </LinearLayout>
 
-    <!-- 左上角快捷调节条：TXT 调字号 / PDF 调倍率，模式由 Activity 切换 -->
+    <!-- 底部调节胶囊：PDF 调倍率 / TXT 调字号 -->
     <LinearLayout
         android:id="@+id/quickBar"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
-        android:layout_marginStart="10dp"
-        android:layout_marginTop="4dp"
-        android:background="@drawable/quick_bar_bg"
+        android:layout_height="46dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="28dp"
+        android:background="@drawable/reader_bar_bg"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
+        android:paddingStart="18dp"
         android:paddingTop="2dp"
-        android:paddingEnd="6dp"
+        android:paddingEnd="20dp"
         android:paddingBottom="2dp"
         android:visibility="gone">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_sliders"
+            android:tint="?android:attr/colorAccent" />
 
         <TextView
             android:id="@+id/quickLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minWidth="58dp"
-            android:textColor="@color/bar_text"
-            android:textSize="12sp" />
+            android:layout_marginStart="8dp"
+            android:minWidth="52dp"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textSize="12.5sp" />
 
         <SeekBar
             android:id="@+id/quickSeek"
             android:layout_width="150dp"
             android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
             android:max="5"
-            android:progressTint="#FF64B5F6"
-            android:thumbTint="#FF64B5F6" />
+            android:progressTint="?android:attr/colorAccent"
+            android:thumbTint="?android:attr/colorAccent" />
     </LinearLayout>
+
+    <!-- ⋯ 浮层：遮罩 + 面板 -->
+    <View
+        android:id="@+id/moreScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#55000000"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/morePanel"
+        android:layout_width="240dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="82dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/reader_panel_bg"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone" />
+
+    <!-- 页面总览（v2.4）：放在最后，盖住包括顶栏在内的所有内容 -->
+    <com.QingYue.viewer.PageOverviewView
+        android:id="@+id/overview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 </FrameLayout>

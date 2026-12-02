@@ -2,13 +2,16 @@
 <resources>
     <color name="icon_bg">#FFF2F7FE</color>
 
-    <color name="badge_bg">#FFF0F0F0</color>
-    <color name="badge_pdf">#FFD32F2F</color>
-    <color name="badge_docx">#FF1565C0</color>
-    <color name="badge_doc">#FF616161</color>
-
     <color name="reading_bg_light">#FFE4E4E4</color>
     <color name="reading_bg_dark">#FF1A1A1A</color>
     <color name="bar_bg">#CC1F1F1F</color>
     <color name="bar_text">#FFFFFFFF</color>
+
+    <!-- 首页卡片左侧的类型色（v2.5） -->
+    <color name="type_pdf">#FFE0524D</color>
+    <color name="type_docx">#FF3C7DD9</color>
+    <color name="type_txt">#FF6B7280</color>
+    <color name="type_epub">#FF3FA372</color>
+    <color name="type_pptx">#FFDD9A34</color>
+    <color name="type_dir">#FF8A93A3</color>
 </resources>

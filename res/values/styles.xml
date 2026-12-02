@@ -1,14 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 日间主题（默认）：布局里统一用 ?android:attr 取色，切主题即自动适配 -->
+    <!--
+      日间主题（默认）：布局里统一用 ?android:attr 取色，切主题即自动适配。
+      v2.5 起首页多了几个自有主题色（见 res/values/attrs.xml）：
+      浅蓝底 + 白卡片，强调色用原来的蓝，不引入新品牌色。
+    -->
     <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">#FF1565C0</item>
-        <item name="android:windowBackground">#FFFFFFFF</item>
+        <item name="android:windowBackground">#FFF2F6FC</item>
+        <item name="pageBg">#FFF2F6FC</item>
+        <item name="cardBg">#FFFFFFFF</item>
+        <item name="cardStroke">#1A1565C0</item>
+        <item name="iconBtnBg">#FFFFFFFF</item>
+        <item name="pillBg">#1F1565C0</item>
     </style>
 
     <!-- 夜间主题 -->
     <style name="AppTheme.Dark" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorAccent">#FF64B5F6</item>
-        <item name="android:windowBackground">#FF121212</item>
+        <item name="android:windowBackground">#FF0F1216</item>
+        <item name="pageBg">#FF0F1216</item>
+        <item name="cardBg">#FF191D23</item>
+        <item name="cardStroke">#24FFFFFF</item>
+        <item name="iconBtnBg">#FF191D23</item>
+        <item name="pillBg">#2664B5F6</item>
     </style>
 </resources>

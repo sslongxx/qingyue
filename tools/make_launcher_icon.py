@@ -3,8 +3,13 @@
 从一张方形图标原图生成 Android 自适应图标的前景位图（纯 Python，无第三方库）。
 
 原图要求：正方形、中间是「蓝圆 + 白色文档 + 眼睛」的图标、四周有留白。
-生成物：res/mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher_foreground.png
-        （108dp 画布，图案居中占 80%，四周透明；启动器会按遮罩裁切）
+生成物：
+  res/mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher_foreground.png
+        （自适应图标前景：108dp 画布，图案居中占 80%，四周透明；启动器按遮罩裁切）
+  res/mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher.png
+        （v2.8.0 起补的旧式图标：整张缩到 48~96px，四角按圆角遮罩切透明。
+          设备侧其实用不到 —— minSdk 26 起都走 anydpi-v26 的自适应图标；
+          但 MT 管理器这类"自己解析资源、不管版本限定符"的工具，没有位图就只显示机器人。
 
 用法： python3 tools/make_launcher_icon.py <原图.png>
 
@@ -19,6 +24,19 @@ import zlib
 # 图案在 108dp 画布上的占比：80% 时蓝色圆盘约占可视圆（72dp）的 82%，
 # 外面留一圈卡片底色。调大 = 图标更满，调小 = 留白更多。
 CONTENT_RATIO = 0.80
+
+# 旧式（API 25 及更早 / 第三方工具）图标尺寸。设备侧 minSdk 26 用不到，
+# 但文件管理器、应用市场预览这类工具会找不带 -v26 的位图。
+# 只做 3 档：5 档加起来 57 KB，会把 APK 顶到 300 KB 以上（硬约束）。
+# 缺 144/192 时工具会拿 96px 放大，列表里的小图标足够；真机用的是自适应图标，不受影响。
+LEGACY_DENSITIES = [
+    ("mdpi", 48),
+    ("hdpi", 72),
+    ("xhdpi", 96),
+]
+
+# 原图是 859px 的圆角方形，圆角半径约 190/859 ≈ 0.22；旧式图标按同样比例切透明角。
+LEGACY_CORNER = 0.22
 
 DENSITIES = [
     ("mdpi", 108),
@@ -187,6 +205,22 @@ def compose_canvas(sw, sh, rgba, canvas):
     return out
 
 
+def compose_legacy(sw, sh, rgba, size):
+    """整张原图缩到 size，四角按圆角矩形切透明（启动器不会替旧图标加遮罩）。"""
+    scaled = box_scale(rgba, sw, sh, size, size)
+    r = size * LEGACY_CORNER
+    # 逐像素判断是否在圆角矩形内：角上四个 r×r 区域按到圆心距离裁剪
+    for y in range(size):
+        for x in range(size):
+            cx = min(max(x + 0.5, r), size - r)
+            cy = min(max(y + 0.5, r), size - r)
+            dx = x + 0.5 - cx
+            dy = y + 0.5 - cy
+            if dx * dx + dy * dy > r * r:
+                scaled[(y * size + x) * 4 + 3] = 0
+    return scaled
+
+
 # ---------------------------------------------------------------- 预览
 
 def masked_preview(rgba, size, shape, bg=(242, 247, 254)):
@@ -233,6 +267,16 @@ def main():
         path = os.path.join(d, "ic_launcher_foreground.png")
         write_png(path, size, size, out)
         print("wrote", path, "%dx%d" % (size, size))
+
+    # 旧式图标：给"不看版本限定符"的工具（MT 管理器等）兜底。
+    # 只写 ic_launcher.png；圆形图标在 minSdk 26 起都走 anydpi-v26 的 XML，不需要位图。
+    for name, size in LEGACY_DENSITIES:
+        d = os.path.join(here, "res", "mipmap-" + name)
+        os.makedirs(d, exist_ok=True)
+        out = compose_legacy(w, h, rgba, size)
+        path = os.path.join(d, "ic_launcher.png")
+        write_png(path, size, size, out)
+        print("wrote", path, "%dx%d %.1f KB" % (size, size, os.path.getsize(path) / 1024.0))
 
     # 预览图放 docs/，方便在电脑上直接看效果
     docs = os.path.join(here, "docs")

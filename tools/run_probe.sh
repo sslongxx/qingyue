@@ -7,15 +7,13 @@
 #   bash tools/run_probe.sh <主类全名> [参数...]
 #
 # 例：
-#   bash tools/run_probe.sh com.sslongxxpdf.viewer.probe.RenderProbe a.pdf out.png 0 1000
-#   bash tools/run_probe.sh com.sslongxxpdf.viewer.probe.VideoProbe a.mp4 /out/dir 12 700
+#   bash tools/run_probe.sh com.QingYue.viewer.probe.RenderProbe a.pdf out.png 0 1000
+#   bash tools/run_probe.sh com.QingYue.viewer.probe.VideoProbe a.mp4 /out/dir 12 700
 #
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PREFIX="${PREFIX:-/data/data/com.dsharnessmobile.shell/files/usr}"
-JAVA_HOME="${JAVA_HOME:-$PREFIX/lib/jvm/java-17-openjdk}"
-ANDROID_JAR="${ANDROID_JAR:-$HOME/android-sdk/platforms/android-34/android.jar}"
+. "$HERE/tools/prefix.sh"
 WORK="$HOME/build/probe"
 
 CLASS="${1:-}"
@@ -29,10 +27,6 @@ shift
 # 而且工作区写入对 bash 存在可见性延迟，曾因此跑到旧代码、得出错误结论。
 # 重建只要十来秒，可靠性优先。
 if true; then
-  export JAVA_HOME
-  export PATH="$JAVA_HOME/bin:$PATH"
-  export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
   rm -rf "$WORK"
   mkdir -p "$WORK/src/probe" "$WORK/classes" "$WORK/dex" "$WORK/gen"
   # 先复制到 $HOME 下（工作区路径含空格，javac 的 @argfile 会按空白切分而报错）
@@ -44,7 +38,7 @@ if true; then
     --manifest "$WORK/src/AndroidManifest.xml" --java "$WORK/gen" "$WORK/res.zip" >/dev/null
   find "$WORK/src/java" "$WORK/src/probe" "$WORK/gen" -name '*.java' > "$WORK/sources.txt"
   # 打印关键文件指纹，避免"跑到旧代码"这类问题再次无声发生
-  echo "[probe] DocxView.java $(wc -c < "$WORK/src/java/com/sslongxxpdf/viewer/DocxView.java") bytes"
+  echo "[probe] DocxView.java $(wc -c < "$WORK/src/java/com/QingYue/viewer/DocxView.java") bytes"
   javac -encoding UTF-8 -source 8 -target 8 -nowarn \
     -classpath "$ANDROID_JAR" \
     -d "$WORK/classes" @"$WORK/sources.txt"
@@ -54,6 +48,13 @@ if true; then
   ( cd "$WORK" && zip -q -X probe.jar classes.dex )
   chmod 0400 "$WORK/probe.jar"   # 规避 Android 14+ 的「可写 dex 文件」限制
 fi
+
+# app_process 需要 Android 的目录约定。proot Ubuntu 这套 rootfs 里没有把 /data 挂进来，
+# 不设 ANDROID_DATA 就是静默 SIGABRT（无参数跑 app_process 才会打印
+# "ANDROID_DATA environment variable unset"）。指一个可写目录即可，dex 缓存写在里面。
+export ANDROID_ROOT="${ANDROID_ROOT:-/system}"
+export ANDROID_DATA="${ANDROID_DATA:-$HOME/android-data}"
+mkdir -p "$ANDROID_DATA/dalvik-cache"
 
 # zygote 必须继承干净的库环境
 export CLASSPATH="$WORK/probe.jar"

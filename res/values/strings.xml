@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">pdf查看</string>
+    <string name="app_name">轻阅查看器</string>
 
     <string name="open_file">打开文件</string>
     <string name="up">上级</string>
@@ -9,6 +9,7 @@
     <string name="empty_dir">此文件夹没有可查看的文档</string>
     <string name="no_permission_dir">无法读取该文件夹（可能是权限不足）</string>
     <string name="file_count">共 %1$d 个文档</string>
+    <string name="folder_label">文件夹</string>
     <string name="loading">正在载入…</string>
 
     <string name="page_of">%1$d / %2$d</string>
@@ -19,6 +20,7 @@
     <string name="night">夜间</string>
     <string name="day">日间</string>
     <string name="close">关闭</string>
+    <string name="close_doc">关闭文档</string>
     <string name="rendering">第 %1$d 页 渲染中…</string>
 
     <!-- v1.7：左上角快捷调节 + 右上角倍率锁定 -->
@@ -30,6 +32,16 @@
     <string name="txt_loading">正在载入… %1$d%%</string>
     <string name="txt_end">— 已到末尾 —</string>
     <string name="txt_truncated">— 文件过大，只显示到这里 —</string>
+    <string name="toc">目录</string>
+    <string name="overview">页面总览</string>
+    <string name="overview_unavailable">文档还没准备好</string>
+    <string name="epub_parsing">正在解析 EPUB…</string>
+    <string name="epub_no_toc">这个 EPUB 没有目录</string>
+    <string name="epub_failed">无法打开这个 EPUB：\n%1$s</string>
+    <string name="unsupported_epub">暂不支持加密（DRM）的 EPUB</string>
+    <string name="pptx_failed">无法打开这个 PPTX：\n%1$s</string>
+    <string name="ppt_unsupported">旧版 .ppt 暂不支持\n请在电脑上另存为 .pptx 后再打开</string>
+    <string name="pptx_hint">PPTX 目前只显示文字、图片和表格内容，不还原版式</string>
 
     <string name="unsupported_docx">无法显示该 docx\n请确认文件完整后重试</string>
     <string name="unsupported_doc">doc（旧版 Word 二进制格式）将在后续版本加入\n届时按纯文本降级显示</string>
@@ -44,35 +56,12 @@
     <string name="pdf_page_failed">第 %1$d 页 无法显示</string>
     <string name="forbidden">当前 Android 版本不允许直接读取该路径，请改用「打开文件」选择。</string>
 
-    <!-- 编辑（v1.3） -->
-    <string name="edit">编辑</string>
-    <string name="edit_done">编辑中</string>
-    <string name="edit_hint">编辑模式：点段落改文字，长按段落插入/删除/改对齐。点「编辑中」可撤销、另存、退出。</string>
-    <string name="edit_menu_title">编辑操作</string>
-    <string name="edit_enter">进入编辑模式</string>
-    <string name="edit_exit">退出编辑</string>
-    <string name="edit_text">修改文字</string>
-    <string name="edit_insert_after">在下方插入段落</string>
-    <string name="edit_delete">删除本段</string>
-    <string name="edit_undo">撤销</string>
-    <string name="edit_redo">重做</string>
-    <string name="edit_save_as">另存为…</string>
-    <string name="edit_para_title">第 %1$d 段</string>
-    <string name="edit_new_para_title">新段落内容</string>
-    <string name="edit_last_para_keep">最后一段不能删除</string>
-    <string name="edit_not_top_level">表格内的段落暂不支持增删（可以改文字与对齐）</string>
-    <string name="align_left">左对齐</string>
-    <string name="align_center">居中</string>
-    <string name="align_right">右对齐</string>
-    <string name="align_justify">两端对齐</string>
-    <string name="align_title">段落对齐</string>
-    <string name="save_ok">已另存为新文件</string>
-    <string name="save_failed">保存失败：%1$s</string>
-    <string name="save_nothing">没有需要保存的修改</string>
-    <string name="save_running">正在生成并校验…</string>
-    <string name="edit_discard_title">放弃修改？</string>
-    <string name="edit_discard_msg">当前有未保存的修改，退出编辑将放弃它们。</string>
-    <string name="discard">放弃</string>
+    <!-- 复制（v2.7.0：docx 只读，点段落复制） -->
+    <string name="para_title">第 %1$d 段</string>
+    <string name="copy_para">复制本段</string>
+    <string name="copy_all">复制全文</string>
+    <string name="copied">已复制到剪贴板</string>
+    <string name="copy_empty">这一段没有文字</string>
 
     <!-- PDF 阅读优化（v1.4） -->
     <string name="more">⋯</string>

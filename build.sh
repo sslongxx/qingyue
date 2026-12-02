@@ -21,17 +21,19 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PREFIX="${PREFIX:-/data/data/com.dsharnessmobile.shell/files/usr}"
-JAVA_HOME="${JAVA_HOME:-$PREFIX/lib/jvm/java-17-openjdk}"
-ANDROID_JAR="${ANDROID_JAR:-$HOME/android-sdk/platforms/android-34/android.jar}"
+# 工具链位置（PREFIX / JAVA_HOME / ANDROID_JAR / PATH）：两套环境（Termux 派生 / proot Ubuntu）
+# 的差异都收在 tools/prefix.sh 里，别在本脚本里再写一份默认值。
+. "$HERE/tools/prefix.sh"
 
 APP=pdfviewer
-MIN_SDK=28
+# 产物文件名用新品牌；包名见 AndroidManifest（v2.1 起是 com.QingYue.viewer）
+BRAND=qingyue
+MIN_SDK=26
 TARGET_SDK=34
-VERSION_CODE=9
-VERSION_NAME="1.8"
+VERSION_CODE=30
+VERSION_NAME="2.8.1"
 
-APK_NAME="$APP-v$VERSION_NAME"
+APK_NAME="$BRAND-v$VERSION_NAME"
 WORK="${WORK:-$HOME/build/$APP}"
 OUT="$WORK/out"
 SIGN="${SIGN:-1}"
@@ -42,10 +44,6 @@ KS_ALIAS="${KS_ALIAS:-pdfviewer}"
 LEGACY_KS="$HERE/keystore/pdfviewer.jks"
 LOCAL_CFG="$HOME/.config/pdfviewer"
 
-export JAVA_HOME
-export PATH="$JAVA_HOME/bin:$PATH"
-export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
 for t in aapt2 javac d8 apksigner keytool python3 zip; do
   command -v "$t" >/dev/null 2>&1 || { echo "缺少工具: $t"; exit 1; }
 done
@@ -55,6 +53,16 @@ done
 rm -rf "$WORK"
 mkdir -p "$WORK/src" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 cp -r "$HERE/AndroidManifest.xml" "$HERE/res" "$HERE/java" "$WORK/src/"
+
+# 工作区在 FUSE(/sdcard) 上，写入对 bash 有可见性延迟，复制时可能读到旧版本（NOTES 坑 4）。
+# 打印几个常改文件的字节数与 md5，跑完可以和 `md5sum java/com/QingYue/viewer/<文件>` 对一下,
+# 确认这次编译用的确实是刚改完的源码。
+echo "    源码快照："
+for f in PdfPageView.java ZoomScrollView.java ReaderActivity.java FastScrollPainter.java; do
+  src="$WORK/src/java/com/QingYue/viewer/$f"
+  [ -f "$src" ] || continue
+  printf '      %-22s %8s bytes  %s\n' "$f" "$(wc -c < "$src")" "$(md5sum "$src" | cut -d' ' -f1)"
+done
 
 echo "==> 1/6 aapt2 compile（资源编译）"
 aapt2 compile --dir "$WORK/src/res" -o "$OUT/res.zip"

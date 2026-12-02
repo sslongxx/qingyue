@@ -1,7 +1,7 @@
-package com.sslongxxpdf.viewer.probe;
+package com.QingYue.viewer.probe;
 
-import com.sslongxxpdf.viewer.DocxLoader;
-import com.sslongxxpdf.viewer.DocxModel;
+import com.QingYue.viewer.DocxLoader;
+import com.QingYue.viewer.DocxModel;
 
 import java.io.File;
 import java.util.List;

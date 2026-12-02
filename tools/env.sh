@@ -9,20 +9,16 @@
 #   这个脚本是给交互式排查、手动 javac 用的。）
 #
 # 环境被清空（例如重装 App）后，先跑一次：
-#   bash tools/install-toolchain.sh
+#   bash tools/check-env.sh      # 看缺什么
+#   见 NOTES.md「二、构建环境」重建
 # 再用本脚本确认变量。
 #
-PREFIX="${PREFIX:-/data/data/com.dsharnessmobile.shell/files/usr}"
-JAVA_HOME="${JAVA_HOME:-$PREFIX/lib/jvm/java-17-openjdk}"
-: "${HOME:=/data/data/com.dsharnessmobile.shell/files/home}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/prefix.sh"
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-ANDROID_JAR="${ANDROID_JAR:-$ANDROID_HOME/platforms/android-34/android.jar}"
-JAR28="${JAR28:-$ANDROID_HOME/platforms/android-28/android.jar}"
+export ANDROID_HOME
 
-export PREFIX JAVA_HOME ANDROID_HOME ANDROID_JAR JAR28
-export PATH="$JAVA_HOME/bin:$PREFIX/bin:$PATH"
-export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
+echo "PREFIX       = $PREFIX"
 echo "JAVA_HOME    = $JAVA_HOME"
 echo "ANDROID_JAR  = $ANDROID_JAR"
 echo "JAR28        = $JAR28"

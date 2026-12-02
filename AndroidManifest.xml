@@ -7,13 +7,13 @@
   因此应用在系统层面不具备任何联网能力。
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.sslongxxpdf.viewer"
-    android:versionCode="9"
-    android:versionName="1.8">
+    package="com.QingYue.viewer"
+    android:versionCode="30"
+    android:versionName="2.8.1">
 
-    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
-    <!-- Android 9 ~ 12L 使用传统存储读取权限 -->
+    <!-- Android 8 ~ 12L 使用传统存储读取权限 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <!-- Android 11+ 的“所有文件访问权限”，需用户在系统设置中手动授予；
@@ -55,6 +55,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
             </intent-filter>
 
             <!-- 系统「打开方式」：docx / doc -->
@@ -72,6 +75,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation" />
+                <data android:mimeType="application/vnd.ms-powerpoint" />
             </intent-filter>
 
             <!-- 分享到本应用：docx / doc -->

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页用到的主题色（v2.5）：日间/夜间两套主题各给一组，
+  布局和 drawable 里用 ?attr/xxx 引用，切主题就自动换，不用写两套布局。
+-->
+<resources>
+    <attr name="pageBg" format="color" />
+    <attr name="cardBg" format="color" />
+    <attr name="cardStroke" format="color" />
+    <attr name="iconBtnBg" format="color" />
+    <attr name="pillBg" format="color" />
+</resources>
