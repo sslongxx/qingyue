@@ -104,7 +104,7 @@ def build():
                "word is longer than the available line width.")
 
     body = []
-    body.append(para(run((True, False, False, False, 44, "1F3864", None), "pdf查看 —— docx 渲染测试"),
+    body.append(para(run((True, False, False, False, 44, "1F3864", None), "轻阅查看器 —— docx 渲染测试"),
                      align="center", spacing='w:before="120" w:after="240"'))
     body.append(para(run((False, False, False, False, 20, "808080", None),
                          "由 tools/make_test_docx.py 生成，用于验证自研 OOXML 渲染器"),
@@ -123,6 +123,9 @@ def build():
         + run((False, False, False, False, None, "0070C0", None), "蓝色，")
         + run((False, False, False, False, 32, None, None), "大字号，")
         + run((False, False, False, False, None, None, "yellow"), "黄色高亮。")))
+
+    body.append(para(run((False, False, False, False, None, None, None),
+                         "Emoji 兼容：😀🎉🚀 中间还有一个家庭组合 👨‍👩‍👧‍👦，后面接中文。")))
 
     body.append(para(run((True, False, False, False, None, None, None), "二、对齐与换行")))
     body.append(para(run((False, False, False, False, None, None, None), LONG_CN),

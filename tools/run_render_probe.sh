@@ -5,4 +5,4 @@
 #
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-exec bash "$HERE/tools/run_probe.sh" com.sslongxxpdf.viewer.probe.RenderProbe "$@"
+exec bash "$HERE/tools/run_probe.sh" com.QingYue.viewer.probe.RenderProbe "$@"
