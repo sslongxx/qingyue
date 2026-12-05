@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -18,7 +18,6 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.LeadingMarginSpan;
 import android.text.style.MetricAffectingSpan;
 import android.text.style.StrikethroughSpan;
-import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
 import android.util.AttributeSet;
 
@@ -59,15 +58,11 @@ public class DocxView extends ZoomScrollView {
         int paraIndex = -1;
     }
 
-    /** 段落点击回调（编辑模式下使用）。 */
+    /** 段落点击回调：docx 只读，点段落由 Activity 弹出「复制本段」。 */
     public interface ParaTapListener {
         void onParagraphTap(int paraIndex);
-
-        void onParagraphLongPress(int paraIndex);
     }
 
-    private DocxEditSession session;
-    private boolean editMode;
     private int flatParaIndex;
     private ParaTapListener paraTapListener;
 
@@ -124,43 +119,17 @@ public class DocxView extends ZoomScrollView {
         invalidate();
     }
 
-    /** 挂上编辑会话：渲染时按会话里的修改做预览。 */
-    public void setSession(DocxEditSession s) {
-        session = s;
-        rebuild();
-        invalidate();
-    }
-
-    public DocxEditSession session() {
-        return session;
-    }
-
-    public void setEditMode(boolean on) {
-        editMode = on;
-    }
-
-    public boolean editMode() {
-        return editMode;
-    }
-
     public void setParaTapListener(ParaTapListener l) {
         paraTapListener = l;
     }
 
     @Override
     protected boolean onContentTap(float contentX, float contentY) {
-        if (!editMode || paraTapListener == null || doc == null) return false;
+        if (paraTapListener == null || doc == null) return false;
         int idx = paraIndexAt(contentY);
         if (idx < 0) return false;
         paraTapListener.onParagraphTap(idx);
         return true;
-    }
-
-    @Override
-    protected void onContentLongPress(float contentX, float contentY) {
-        if (!editMode || paraTapListener == null || doc == null) return;
-        int idx = paraIndexAt(contentY);
-        if (idx >= 0) paraTapListener.onParagraphLongPress(idx);
     }
 
     /** 命中测试：内容坐标落在哪一段。 */
@@ -181,10 +150,6 @@ public class DocxView extends ZoomScrollView {
         return best;
     }
 
-    public int paragraphCount() {
-        return doc == null ? 0 : doc.blocks.size();
-    }
-
     @Override
     protected float contentHeightZ1() {
         return contentH;
@@ -197,7 +162,7 @@ public class DocxView extends ZoomScrollView {
 
     @Override
     protected int backgroundColor() {
-        return night ? 0xFF121212 : 0xFFFFFFFF;
+        return themeColor(R.attr.pageBg, night ? 0xFF0F1216 : 0xFFF2F6FC);
     }
 
     @Override
@@ -250,9 +215,6 @@ public class DocxView extends ZoomScrollView {
 
     private float layoutPara(DocxModel.Para p, float x, float y, float width) {
         final int paraIndex = flatParaIndex++;
-        if (session != null && session.isDeleted(paraIndex)) {
-            return 0f;      // 编辑预览：被删除的段落不占位
-        }
         float y0 = y;
         y += tw(p.beforeTw);
 
@@ -264,11 +226,9 @@ public class DocxView extends ZoomScrollView {
         }
         boolean hasMarker = p.marker != null && p.marker.length() > 0;
 
-        String override = (session != null && session.hasTextChange(paraIndex))
-                ? session.textOf(paraIndex) : null;
-        if (hasText || hasMarker || (override != null && !override.isEmpty())) {
-            CharSequence text = buildSpannable(p, paraIndex, override);
-            StaticLayout layout = buildLayout(text, p, width, alignOf(p, paraIndex));
+        if (hasText || hasMarker) {
+            CharSequence text = buildSpannable(p);
+            StaticLayout layout = buildLayout(text, p, width, p.align);
             Op op = new Op();
             op.kind = OP_TEXT;
             op.x = x;
@@ -308,47 +268,10 @@ public class DocxView extends ZoomScrollView {
         int afterTw = p.afterTw;
         if (afterTw <= 0 && p.afterTw == 0) afterTw = hasText || hasImage ? 160 : 60;
         y += tw(afterTw);
-
-        // 紧跟本段之后插入的新段落（编辑预览）
-        if (session != null) {
-            List<DocxEditSession.Insert> ins = session.insertsAfter(paraIndex);
-            for (int i = 0; i < ins.size(); i++) {
-                y += layoutInsert(ins.get(i), x, y, width);
-            }
-        }
         return y - y0;
     }
 
-    /** 渲染一个新增段落（没有原样式信息，用文档默认字号）。 */
-    private float layoutInsert(DocxEditSession.Insert ins, float x, float y, float width) {
-        float y0 = y;
-        String text = ins.text == null ? "" : ins.text;
-        if (text.isEmpty()) {
-            y += lineHeightPx(null, null) * 0.9f;
-            return y - y0;
-        }
-        TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        tp.setTextSize(resolveSize(null, null));
-        tp.setColor(resolveColor(null, null));
-        tp.setTypeface(baseTypeface());
-        StaticLayout.Builder b = StaticLayout.Builder.obtain(text, 0, text.length(), tp,
-                Math.max(16, Math.round(width)));
-        b.setAlignment(layoutAlign(ins.align == null ? DocxModel.ALIGN_LEFT : ins.align));
-        b.setLineSpacing(0f, 1.15f);
-        StaticLayout layout = b.build();
-        Op op = new Op();
-        op.kind = OP_TEXT;
-        op.x = x;
-        op.y = y;
-        op.layout = layout;
-        op.h = layout.getHeight();
-        op.paraIndex = -1;      // 新增段落暂不可再点选编辑
-        sink.add(op);
-        y += layout.getHeight() + tw(160);
-        return y - y0;
-    }
-
-    private CharSequence buildSpannable(DocxModel.Para p, int paraIndex, String override) {
+    private CharSequence buildSpannable(DocxModel.Para p) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
         if (p.marker != null && p.marker.length() > 0) {
             int s = sb.length();
@@ -358,36 +281,11 @@ public class DocxView extends ZoomScrollView {
             sb.setSpan(new AbsoluteSizeSpan(Math.round(resolveSize(null, p)), false), s, sb.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        if (override != null) {
-            // 被改过的段落：整段统一采用原段第一个文本 run 的格式（方案里说明过的降级）
-            DocxModel.Run style = null;
-            for (DocxModel.Run r0 : p.runs) {
-                if (r0.image == null && r0.text != null && r0.text.length() > 0) {
-                    style = r0;
-                    break;
-                }
-            }
-            int start = sb.length();
-            sb.append(override.replace('\t', ' '));
-            int end = sb.length();
-            if (end > start) {
-                if (style != null) {
-                    applyRunSpans(sb, style, p, start, end);
-                } else {
-                    sb.setSpan(new ForegroundColorSpan(resolveColor(null, p)), start, end,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    sb.setSpan(new AbsoluteSizeSpan(Math.round(resolveSize(null, p)), false),
-                            start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                }
-            }
-            applyIndent(sb, p);
-            return sb;
-        }
         for (DocxModel.Run r : p.runs) {
             if (r.image != null) continue;
             if (r.text != null && r.text.length() > 0) {
                 int start = sb.length();
-                sb.append(r.text.replace('\t', ' '));
+                sb.append(TextCompat.sanitize(r.text).replace('\t', ' '));
                 int end = sb.length();
                 applyRunSpans(sb, r, p, start, end);
             }
@@ -415,15 +313,6 @@ public class DocxView extends ZoomScrollView {
             default:
                 return Layout.Alignment.ALIGN_NORMAL;
         }
-    }
-
-    /** 段落生效的对齐（编辑会话优先）。 */
-    private int alignOf(DocxModel.Para p, int paraIndex) {
-        if (session != null && paraIndex >= 0) {
-            Integer a = session.alignOf(paraIndex);
-            if (a != null) return a;
-        }
-        return p.align;
     }
 
     private void applyRunSpans(SpannableStringBuilder sb, DocxModel.Run r, DocxModel.Para p,
