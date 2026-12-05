@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -31,13 +31,7 @@ public final class Prefs {
     }
 
     /** 适应方式：0 适应宽度 / 1 适应整页。 */
-    public int fitMode() {
-        return sp.getInt("fitMode", 0);
-    }
 
-    public void setFitMode(int mode) {
-        sp.edit().putInt("fitMode", mode).apply();
-    }
 
     /** 阅读时屏幕常亮（默认开）。 */
     public boolean keepScreenOn() {
@@ -65,13 +59,15 @@ public final class Prefs {
         sp.edit().putFloat("txtFontSize", sp_).apply();
     }
 
-    /** PDF 上次的放大倍率（0.5–4，默认 1.0）。 */
-    public float pdfZoom() {
-        return sp.getFloat("pdfZoom", 1f);
+    /** 某份 PDF 上次的放大倍率（0.5–4，默认 1.0）。按文件路径/URI 分开存。 */
+    public float pdfZoom(String key) {
+        if (key == null || key.isEmpty()) return 1f;
+        return sp.getFloat("zoom:" + Integer.toHexString(key.hashCode()), 1f);
     }
 
-    public void setPdfZoom(float zoom) {
-        sp.edit().putFloat("pdfZoom", zoom).apply();
+    public void setPdfZoom(String key, float zoom) {
+        if (key == null || key.isEmpty()) return;
+        sp.edit().putFloat("zoom:" + Integer.toHexString(key.hashCode()), zoom).apply();
     }
 
     public int lastPage(String key) {

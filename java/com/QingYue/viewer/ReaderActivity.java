@@ -1,24 +1,29 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import android.text.InputType;
-import android.view.Gravity;
+import android.util.TypedValue;
+import android.view.ViewGroup;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.PopupMenu;
 import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -28,6 +33,8 @@ import java.io.FileOutputStream;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -39,25 +46,33 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     public static final String EXTRA_PATH = "path";
 
     private Prefs prefs;
-    private DocxSaver saver;
     private PdfPageView pageView;
     private DocxView docxView;
     private TxtView txtView;
-    private DocxEditSession editSession;
-    private File docxSource;
-    private Button btnEdit;
-    private Button btnMore;
-    private static final int REQ_SAVE_DOCX = 201;
+    /** 当前 docx 的模型：点段落复制、复制全文都从这里取文字。 */
+    private DocxModel docxModel;
+    private ImageButton btnOverview;
+    private ImageButton btnMore;
+    /** 危险操作（关闭文档）用的红。 */
+    private static final int DANGER = 0xFFE0524D;
     private TextView fileNameView, pageInfoView, placeholder;
     private View topBar;
-    private Button btnJump, btnNight, btnClose, btnLock;
+    private ImageButton btnNight;
+    /** ⋯ 浮层（v2.6）：遮罩 + 面板；面板的行由 ReaderMorePanel 负责摆。 */
+    private View moreScrim;
+    private LinearLayout morePanel;
+    private ReaderMorePanel morePanelUi;
+    /** 页面总览（v2.4）：盖在最上面的缩略图网格。 */
+    private PageOverviewView overview;
 
     // ---------- 左上角快捷调节条（v1.7）----------
     private static final int QUICK_NONE = 0;
     private static final int QUICK_FONT = 1;
     private static final int QUICK_ZOOM = 2;
     /** PDF 倍率档位（滑块）。 */
-    private static final float[] ZOOM_STEPS = {0.5f, 0.8f, 1f, 1.2f, 1.5f, 2f};
+    /** v2.6.4：统一成 16%~400%（和捏合缩放的范围一致）。 */
+    private static final float[] ZOOM_STEPS = {
+            0.16f, 0.25f, 0.4f, 0.6f, 0.8f, 1f, 1.3f, 1.6f, 2f, 2.5f, 3.2f, 4f};
     /** TXT 字号档位（sp）。 */
     private static final float[] FONT_STEPS = {12f, 14f, 16f, 18f, 20f, 22f, 24f, 27f, 30f, 34f, 38f, 40f};
 
@@ -71,6 +86,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     private String docKey;
     private String docName;
+    private List<EpubLoader.Toc> epubToc;
+    private boolean epubMode;
     private int lastPage;
     private boolean ready;
     private boolean night;
@@ -89,7 +106,6 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
-        saver = new DocxSaver(this);
         night = prefs.dark();
         setTheme(night ? R.style.AppTheme_Dark : R.style.AppTheme);
         setContentView(R.layout.activity_reader);
@@ -100,7 +116,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         quickBar = findViewById(R.id.quickBar);
         quickLabel = (TextView) findViewById(R.id.quickLabel);
         quickSeek = (SeekBar) findViewById(R.id.quickSeek);
-        btnLock = (Button) findViewById(R.id.btnLock);
+        moreScrim = findViewById(R.id.moreScrim);
+        morePanel = (LinearLayout) findViewById(R.id.morePanel);
+        morePanelUi = new ReaderMorePanel(this, morePanel, moreScrim);
         txtView.setTxtListener(new TxtView.TxtListener() {
             @Override
             public void onLoaded(int lineCount) {
@@ -133,7 +151,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                     float z = ZOOM_STEPS[clampIndex(progress, ZOOM_STEPS.length)];
                     quickLabel.setText(getString(R.string.quick_zoom, Math.round(z * 100)));
                     pageView.setZoomLevel(z);
-                    prefs.setPdfZoom(z);
+                    prefs.setPdfZoom(docKey, z);
                 } else if (quickMode == QUICK_FONT) {
                     float sp = FONT_STEPS[clampIndex(progress, FONT_STEPS.length)];
                     quickLabel.setText(getString(R.string.quick_font, Math.round(sp)));
@@ -155,15 +173,6 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 }
             }
         });
-        btnLock.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                zoomLocked = !zoomLocked;
-                pageView.setZoomLocked(zoomLocked);
-                btnLock.setText(zoomLocked ? R.string.locked_zoom : R.string.lock_zoom);
-                btnLock.setAlpha(zoomLocked ? 1f : 0.8f);
-            }
-        });
         docxView.setListener(new ZoomScrollView.Listener() {
             @Override
             public void onScrollProgress(float fraction) {
@@ -181,58 +190,72 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         pageInfoView = (TextView) findViewById(R.id.pageInfo);
         placeholder = (TextView) findViewById(R.id.placeholder);
         topBar = findViewById(R.id.topBar);
-        btnJump = (Button) findViewById(R.id.btnJump);
-        btnNight = (Button) findViewById(R.id.btnNight);
-        btnClose = (Button) findViewById(R.id.btnClose);
-        btnEdit = (Button) findViewById(R.id.btnEdit);
-        btnEdit.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                onEditButton();
-            }
-        });
-        btnMore = (Button) findViewById(R.id.btnMore);
+        btnNight = (ImageButton) findViewById(R.id.btnNight);
+        btnMore = (ImageButton) findViewById(R.id.btnMore);
         btnMore.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showMoreMenu();
+                showMorePanel();
+            }
+        });
+        btnOverview = (ImageButton) findViewById(R.id.btnOverview);
+        btnOverview.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onOverviewButton();
+            }
+        });
+        // 页码胶囊点一下就跳页（省掉原来那个「跳页」按钮）
+        pageInfoView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (pageView.getVisibility() == View.VISIBLE) showJumpDialog();
+            }
+        });
+        moreScrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideMorePanel();
+            }
+        });
+        overview = (PageOverviewView) findViewById(R.id.overview);
+        overview.setListener(new PageOverviewView.Listener() {
+            @Override
+            public void onPickPage(int page0) {
+                pageView.jumpToPage(page0);
+                closeOverview();
+            }
+
+            @Override
+            public void onCloseRequested() {
+                closeOverview();
             }
         });
         // 恢复上次的阅读偏好
-        pageView.setFitMode(prefs.fitMode());
         pageView.setNightMode(prefs.nightMode());
         txtView.setNight(night);
         txtView.setFontSizeSp(prefs.txtFontSize());
-        btnNight.setText(nightLabel(prefs.nightMode()));
+        applyNightIcon();
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         if (am != null) pageView.setMemoryClass(am.getMemoryClass());
         topBar.post(new Runnable() {
             @Override
             public void run() {
-                pageView.setTopInset(topBar.getHeight());
-                // 快捷条是浮层（GONE 时量不到高度），给它预留一个固定高度，
-                // 免得 TXT 第一行被字号滑块挡住
+                // 顶栏现在是悬浮胶囊（上边距 26dp + 高 46dp），留白按它算
                 float d = getResources().getDisplayMetrics().density;
-                txtView.setTopInset(topBar.getHeight() + (int) (42 * d));
-                // 快捷条贴在顶栏下沿
-                android.view.ViewGroup.LayoutParams lp = quickBar.getLayoutParams();
-                if (lp instanceof android.widget.FrameLayout.LayoutParams) {
-                    ((android.widget.FrameLayout.LayoutParams) lp).topMargin =
-                            topBar.getHeight() + (int) (4 * d);
-                    quickBar.setLayoutParams(lp);
-                }
+                int barInset = topBar.getHeight() + (int) (32 * d);
+                pageView.setTopInset(barInset);
+                // 右侧快速滚动条同样从胶囊下沿开始，顶端滑块才抓得到
+                pageView.setFastBarInset(barInset);
+                docxView.setFastBarInset(barInset);
+                txtView.setFastBarInset(barInset);
             }
         });
         applyKeepScreenOn();
         docxView.setParaTapListener(new DocxView.ParaTapListener() {
             @Override
             public void onParagraphTap(int paraIndex) {
-                editParagraph(paraIndex);
-            }
-
-            @Override
-            public void onParagraphLongPress(int paraIndex) {
-                paragraphMenu(paraIndex);
+                showParagraphText(paraIndex);
             }
         });
 
@@ -240,7 +263,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             @Override
             public void onZoomSettled(float zoom) {
                 if (pageView.getVisibility() != View.VISIBLE) return;
-                prefs.setPdfZoom(zoom);
+                prefs.setPdfZoom(docKey, zoom);
                 if (!quickSeeking && quickMode == QUICK_ZOOM) {
                     quickSeeking = true;
                     quickSeek.setProgress(nearestIndex(ZOOM_STEPS, zoom));
@@ -268,18 +291,6 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 toggleNight();
             }
         });
-        btnClose.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        btnJump.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showJumpDialog();
-            }
-        });
 
         resolveAndOpen();
     }
@@ -292,6 +303,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void resolveAndOpen() {
+        // 换文档时先把总览收起来，免得面板还挂着上一本的缩略图
+        closeOverview();
         Intent it = getIntent();
         String path = it.getStringExtra(EXTRA_PATH);
         Uri uri = it.getData();
@@ -323,34 +336,53 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }
 
         fileNameView.setText(docName);
-        int type = DocItem.typeOf(docName);
-        if (type == DocItem.TYPE_OTHER) {
-            // 有些分享方给的名字没扩展名，只能看 MIME
-            String mime = it != null ? it.getType() : getIntent().getType();
-            if (mime != null) {
-                if (mime.startsWith("text/")) type = DocItem.TYPE_TXT;
-                else if ("application/pdf".equals(mime)) type = DocItem.TYPE_PDF;
-            }
-        }
+        // 先看扩展名，认不出来才 sniff MIME；规则本身有探针钉着（DocTypesProbe）
+        String intentMime = it != null ? it.getType() : getIntent().getType();
+        int type = DocTypes.resolve(docName, intentMime);
 
         if (type == DocItem.TYPE_DOCX) {
+            epubMode = false;
+            setOverviewButton(0, null);
             showReader(docxView);
-            btnJump.setVisibility(View.GONE);
-            btnEdit.setVisibility(View.VISIBLE);
             updateControls();
             if (file != null) openDocx(file);
             else openDocxUri(uri);
             return;
         }
         if (type == DocItem.TYPE_TXT) {
+            epubMode = false;
+            setOverviewButton(0, null);
             showReader(txtView);
-            btnJump.setVisibility(View.GONE);
-            btnEdit.setVisibility(View.GONE);
-            btnMore.setVisibility(View.GONE);
             pageInfoView.setText("0%");
             if (file != null) openTxt(file);
             else openTxtUri(uri);
             updateControls();
+            return;
+        }
+        if (type == DocItem.TYPE_EPUB) {
+            showReader(txtView);
+            setOverviewButton(R.drawable.ic_toc, getString(R.string.toc));
+            epubMode = true;
+            epubToc = null;
+            pageInfoView.setText("…");
+            if (file != null) openEpub(file);
+            else openEpubUri(uri);
+            updateControls();
+            return;
+        }
+        if (type == DocItem.TYPE_PPTX) {
+            epubMode = false;
+            setOverviewButton(0, null);
+            showReader(docxView);
+            pageInfoView.setText("…");
+            if (file != null) openPptx(file);
+            else openPptxUri(uri);
+            updateControls();
+            Toast.makeText(this, R.string.pptx_hint, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (type == DocItem.TYPE_PPT) {
+            showUnsupported(getString(R.string.ppt_unsupported));
             return;
         }
         if (type == DocItem.TYPE_DOC) {
@@ -363,7 +395,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }
 
         lastPage = prefs.lastPage(docKey);
-        btnMore.setVisibility(View.VISIBLE);
+        epubMode = false;
+        setOverviewButton(R.drawable.ic_grid, getString(R.string.overview));
         showReader(pageView);
         updateControls();
         if (file != null) {
@@ -379,9 +412,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private void updateControls() {
         boolean pdf = pageView.getVisibility() == View.VISIBLE;
         boolean txt = txtView.getVisibility() == View.VISIBLE;
-        btnLock.setVisibility(pdf ? View.VISIBLE : View.GONE);
         quickMode = pdf ? QUICK_ZOOM : (txt ? QUICK_FONT : QUICK_NONE);
         applyQuickMode();
+        applyNightIcon();      // 夜间按钮显示的是"当前状态"，换格式要跟着换
     }
 
     private void applyQuickMode() {
@@ -408,6 +441,10 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     /** 单击内容区：显示 / 隐藏顶栏与快捷条。 */
     private void toggleBars() {
+        if (morePanelUi != null && morePanelUi.isShowing()) {
+            hideMorePanel();
+            return;
+        }
         boolean show = topBar.getVisibility() != View.VISIBLE;
         topBar.setVisibility(show ? View.VISIBLE : View.GONE);
         quickBar.setVisibility(show && quickMode != QUICK_NONE ? View.VISIBLE : View.GONE);
@@ -503,19 +540,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         return name;
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_SAVE_DOCX && resultCode == RESULT_OK
-                && data != null && data.getData() != null) {
-            writeTo(data.getData());
-        }
-    }
-
     private void showUnsupported(String message) {
         placeholder.setText(message);
         placeholder.setVisibility(View.VISIBLE);
-        btnJump.setEnabled(false);
     }
 
     private void showJumpDialog() {
@@ -548,7 +575,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             prefs.setDark(n);
             txtView.setNight(n);
             night = n;
-            btnNight.setText(n ? R.string.day : R.string.night);
+            applyNightIcon();
+            syncOverviewNight();
             return;
         }
         if (docxView.getVisibility() == View.VISIBLE) {
@@ -556,7 +584,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             prefs.setDark(n);
             docxView.setNight(n);
             night = n;
-            btnNight.setText(n ? R.string.day : R.string.night);
+            applyNightIcon();
+            syncOverviewNight();
             return;
         }
         // PDF：日间 → 智能反色 → 暗色 → 日间
@@ -564,40 +593,252 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         pageView.setNightMode(mode);
         prefs.setNightMode(mode);
         night = mode != PdfPageView.NIGHT_OFF;
-        btnNight.setText(nightLabel(mode));
+        applyNightIcon();
+        syncOverviewNight();
     }
 
-    /** 按钮显示"下一个模式"的名字，和「跳页/关闭」的动作式文案保持一致。 */
-    private int nightLabel(int mode) {
-        if (mode == PdfPageView.NIGHT_INVERT) return R.string.night_dim;
-        if (mode == PdfPageView.NIGHT_DIM) return R.string.day;
-        return R.string.night;
+    /** 总览面板开着时切夜间：缩略图的配色和反色规则都跟着变，得重来一遍。 */
+    private void syncOverviewNight() {
+        if (overview != null && overview.isOpen()) overview.setNight(night || pageView.nightModeValue() != PdfPageView.NIGHT_OFF);
     }
 
-    private void showMoreMenu() {
-        PopupMenu m = new PopupMenu(this, btnMore);
-        m.getMenu().add(0, 1, 0, R.string.fit_width);
-        m.getMenu().add(0, 2, 1, R.string.fit_page);
-        m.getMenu().add(0, 3, 2, prefs.keepScreenOn()
-                ? R.string.keep_screen_on_off : R.string.keep_screen_on);
-        m.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+    private void openPptx(final File f) {
+        new Thread(new Runnable() {
             @Override
-            public boolean onMenuItemClick(MenuItem item) {
-                int id = item.getItemId();
-                if (id == 1) {
-                    pageView.setFitMode(PdfPageView.FIT_WIDTH);
-                    prefs.setFitMode(PdfPageView.FIT_WIDTH);
-                } else if (id == 2) {
-                    pageView.setFitMode(PdfPageView.FIT_PAGE);
-                    prefs.setFitMode(PdfPageView.FIT_PAGE);
-                } else if (id == 3) {
-                    prefs.setKeepScreenOn(!prefs.keepScreenOn());
-                    applyKeepScreenOn();
+            public void run() {
+                try {
+                    final DocxModel model = PptxLoader.load(f);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            docxModel = model;      // PPTX 也走 DocxView，复制文字共用
+                            docxView.setDocument(model);
+                            pageInfoView.setText("0%");
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            docxView.setError(getString(R.string.pptx_failed,
+                                    String.valueOf(e.getMessage())));
+                        }
+                    });
                 }
-                return true;
             }
-        });
-        m.show();
+        }, "pptx-load").start();
+    }
+
+    private void openPptxUri(Uri uri) {
+        try {
+            File tmp = new File(getCacheDir(), "incoming.pptx");
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                showUnsupported(getString(R.string.forbidden));
+                return;
+            }
+            FileOutputStream out = new FileOutputStream(tmp);
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            out.close();
+            openPptx(tmp);
+        } catch (Exception e) {
+            docxView.setError(getString(R.string.pptx_failed, String.valueOf(e.getMessage())));
+        }
+    }
+
+    // ------------------------------------------------------------ EPUB（v1.9）
+
+    /** 解析 EPUB 到缓存 txt，再用 TXT 视图显示（分块读取、字号、夜间都复用）。 */
+    private void openEpub(final File f) {
+        final File out = new File(getCacheDir(),
+                "epub-" + Integer.toHexString(f.getAbsolutePath().hashCode()) + ".txt");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final EpubLoader.Result r = EpubLoader.load(f, out);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            epubToc = r.toc;
+                            if (r.title != null && !r.title.isEmpty()) fileNameView.setText(r.title);
+                            txtView.openFile(out);
+                            pageInfoView.setText("0%");
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            showUnsupported(getString(R.string.epub_failed,
+                                    String.valueOf(e.getMessage())));
+                        }
+                    });
+                }
+            }
+        }, "epub-load").start();
+    }
+
+    private void openEpubUri(Uri uri) {
+        try {
+            File tmp = new File(getCacheDir(), "incoming.epub");
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                showUnsupported(getString(R.string.forbidden));
+                return;
+            }
+            FileOutputStream out = new FileOutputStream(tmp);
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            out.close();
+            openEpub(tmp);
+        } catch (Exception e) {
+            showUnsupported(getString(R.string.epub_failed, String.valueOf(e.getMessage())));
+        }
+    }
+
+    private void showToc() {
+        if (epubToc == null) {
+            Toast.makeText(this, R.string.epub_parsing, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (epubToc.isEmpty()) {
+            Toast.makeText(this, R.string.epub_no_toc, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] items = new String[epubToc.size()];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = (i + 1) + ". " + epubToc.get(i).label;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.toc)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (txtView.isReady()) {
+                            txtView.jumpToCharOffset(epubToc.get(which).charOffset);
+                        }
+                    }
+                })
+                .show();
+    }
+
+    // ------------------------------------------------------------ ⋯ 浮层面板（v2.6）
+
+    /** 按当前文档类型列出菜单项；视图构建交给 {@link ReaderMorePanel}。 */
+    private void showMorePanel() {
+        if (morePanel == null) return;
+        List<ReaderMorePanel.Row> rows = new ArrayList<>();
+        boolean pdf = pageView.getVisibility() == View.VISIBLE;
+        boolean docx = docxView.getVisibility() == View.VISIBLE;
+
+        if (pdf) {
+            rows.add(ReaderMorePanel.row(R.drawable.ic_grid, getString(R.string.overview),
+                    "缩略图网格，一眼找到要跳的页", new Runnable() {
+                        @Override
+                        public void run() {
+                            openOverview();
+                        }
+                    }));
+            rows.add(ReaderMorePanel.row(R.drawable.ic_jump, getString(R.string.jump),
+                    "直接输入页码跳过去", new Runnable() {
+                        @Override
+                        public void run() {
+                            showJumpDialog();
+                        }
+                    }));
+            boolean atFitWidth = Math.abs(pageView.currentZoom() - 1f) < 0.01f;
+            rows.add(new ReaderMorePanel.Row(R.drawable.ic_fit, getString(R.string.fit_width),
+                    "页面宽度铺满屏幕（倍率回到 100%）", false, atFitWidth, new Runnable() {
+                @Override
+                public void run() {
+                    pageView.setZoomLevel(1f);
+                    prefs.setPdfZoom(docKey, 1f);
+                }
+            }));
+            rows.add(ReaderMorePanel.row(R.drawable.ic_keepon, getString(prefs.keepScreenOn()
+                            ? R.string.keep_screen_on_off : R.string.keep_screen_on),
+                    "阅读时不让屏幕自动熄灭", new Runnable() {
+                        @Override
+                        public void run() {
+                            prefs.setKeepScreenOn(!prefs.keepScreenOn());
+                            applyKeepScreenOn();
+                        }
+                    }));
+            rows.add(ReaderMorePanel.row(R.drawable.ic_lock, getString(zoomLocked
+                            ? R.string.locked_zoom : R.string.lock_zoom),
+                    "固定缩放倍率，防止翻页时误触改大小", new Runnable() {
+                        @Override
+                        public void run() {
+                            zoomLocked = !zoomLocked;
+                            pageView.setZoomLocked(zoomLocked);
+                        }
+                    }));
+        }
+        if (docx) {
+            rows.add(ReaderMorePanel.row(R.drawable.ic_copy, getString(R.string.copy_all),
+                    "把整篇文字复制到剪贴板", new Runnable() {
+                        @Override
+                        public void run() {
+                            copyAllText();
+                        }
+                    }));
+        }
+        rows.add(new ReaderMorePanel.Row(R.drawable.ic_close, getString(R.string.close_doc),
+                "回到文件列表", true, false, new Runnable() {
+            @Override
+            public void run() {
+                finish();
+            }
+        }));
+        morePanelUi.show(rows);
+    }
+
+    private void hideMorePanel() {
+        morePanelUi.hide();
+    }
+
+    /** ⋯ 右边的那个图标按钮：PDF 是总览、EPUB 是目录、docx/PPTX 不显示（只读）。 */
+    private void setOverviewButton(int iconRes, String desc) {
+        if (btnOverview == null) return;
+        if (iconRes == 0) {
+            btnOverview.setVisibility(View.GONE);
+            return;
+        }
+        btnOverview.setVisibility(View.VISIBLE);
+        btnOverview.setImageResource(iconRes);
+        btnOverview.setContentDescription(desc);
+    }
+
+    private void onOverviewButton() {
+        if (pageView.getVisibility() == View.VISIBLE) {
+            openOverview();
+        } else if (epubMode) {
+            showToc();
+        }
+    }
+
+    /** 夜间按钮显示"当前状态"：日间太阳、智能反色月亮、暗色半明。 */
+    private void applyNightIcon() {
+        if (btnNight == null) return;
+        int icon;
+        if (pageView.getVisibility() == View.VISIBLE) {
+            int mode = pageView.nightModeValue();
+            icon = mode == PdfPageView.NIGHT_INVERT ? R.drawable.ic_moon
+                    : (mode == PdfPageView.NIGHT_DIM ? R.drawable.ic_contrast : R.drawable.ic_sun);
+        } else if (docxView.getVisibility() == View.VISIBLE) {
+            icon = docxView.isNight() ? R.drawable.ic_moon : R.drawable.ic_sun;
+        } else if (txtView.getVisibility() == View.VISIBLE) {
+            icon = txtView.isNight() ? R.drawable.ic_moon : R.drawable.ic_sun;
+        } else {
+            icon = R.drawable.ic_sun;
+        }
+        btnNight.setImageResource(icon);
     }
 
     private void applyKeepScreenOn() {
@@ -616,10 +857,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         placeholder.setVisibility(View.GONE);
     }
 
-    /** docx 解析放后台线程，避免大文档卡住界面。 */
+    /** docx 解析放后台线程，避免大文档卡住界面（v2.7.0 起只读：不做备份、不建编辑会话）。 */
     private void openDocx(final File f) {
-        docxSource = f;
-        backupOriginal(f);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -628,16 +867,15 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            docxModel = model;
                             docxView.setDocument(model);
-                            editSession = new DocxEditSession(model);
-                            docxView.setSession(editSession);
-                            btnEdit.setVisibility(View.VISIBLE);
                         }
                     });
                 } catch (final Exception e) {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            docxModel = null;
                             docxView.setError(getString(R.string.docx_failed,
                                     String.valueOf(e.getMessage())));
                         }
@@ -647,231 +885,64 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }, "docx-load").start();
     }
 
-    /** 打开时把原文件备份到应用私有目录（实现见 DocxSaver）：改坏了也能找回。 */
-    private void backupOriginal(File src) {
-        saver.backup(src, docName);
-    }
+    // ------------------------------------------------------------ 复制（v2.7.0）
 
-    // ------------------------------------------------------------ 编辑（v1.3）
-
-    private void onEditButton() {
-        if (docxView == null || docxView.getVisibility() != View.VISIBLE) return;
-        if (!docxView.editMode()) {
-            docxView.setEditMode(true);
-            btnEdit.setText(R.string.edit_done);
-            Toast.makeText(this, R.string.edit_hint, Toast.LENGTH_LONG).show();
+    /** 点某一段：弹窗显示整段文字（可选中），「复制」写进剪贴板。 */
+    private void showParagraphText(int idx) {
+        if (docxModel == null) return;
+        List<DocxModel.Para> paras = docxModel.flattenParas();
+        if (idx < 0 || idx >= paras.size()) return;
+        final String txt = DocxText.paraText(paras.get(idx));
+        if (txt.trim().length() == 0) {
+            Toast.makeText(this, R.string.copy_empty, Toast.LENGTH_SHORT).show();
             return;
         }
-        final boolean canUndo = editSession != null && editSession.canUndo();
-        final boolean canRedo = editSession != null && editSession.canRedo();
-        final boolean dirty = editSession != null && editSession.isDirty();
-        final String[] items = {
-                getString(R.string.edit_undo) + (canUndo ? "" : "（—）"),
-                getString(R.string.edit_redo) + (canRedo ? "" : "（—）"),
-                getString(R.string.edit_save_as),
-                getString(R.string.edit_exit)
-        };
+        float d = getResources().getDisplayMetrics().density;
+        TextView tv = new TextView(this);
+        tv.setText(txt);
+        tv.setTextIsSelectable(true);
+        tv.setTextSize(16);
+        tv.setLineSpacing(0f, 1.15f);
+        int pad = (int) (18 * d);
+        tv.setPadding(pad, pad, pad, pad);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 固定高度上限：长段落自己滚，按钮不会被顶出屏幕
+        int maxH = Math.max((int) (120 * d),
+                (int) (getResources().getDisplayMetrics().heightPixels * 0.6f));
+        sv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
         new AlertDialog.Builder(this)
-                .setTitle(R.string.edit_menu_title)
-                .setItems(items, new DialogInterface.OnClickListener() {
+                .setTitle(getString(R.string.para_title, idx + 1))
+                .setView(sv)
+                .setPositiveButton(R.string.copy_para, new DialogInterface.OnClickListener() {
                     @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
-                            if (canUndo) {
-                                editSession.undo();
-                                docxView.setSession(editSession);
-                            }
-                        } else if (which == 1) {
-                            if (canRedo) {
-                                editSession.redo();
-                                docxView.setSession(editSession);
-                            }
-                        } else if (which == 2) {
-                            saveAs();
-                        } else {
-                            exitEdit(dirty);
-                        }
-                    }
-                })
-                .show();
-    }
-
-    private void exitEdit(boolean dirty) {
-        if (dirty) {
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.edit_discard_title)
-                    .setMessage(R.string.edit_discard_msg)
-                    .setPositiveButton(R.string.discard, new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            leaveEditMode(true);
-                        }
-                    })
-                    .setNeutralButton(R.string.edit_save_as, new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int w) {
-                            saveAs();
-                        }
-                    })
-                    .setNegativeButton(R.string.cancel, null)
-                    .show();
-        } else {
-            leaveEditMode(false);
-        }
-    }
-
-    private void leaveEditMode(boolean discard) {
-        if (discard && editSession != null) {
-            editSession.reset();
-            docxView.setSession(editSession);
-        }
-        docxView.setEditMode(false);
-        btnEdit.setText(R.string.edit);
-    }
-
-    private void editParagraph(final int idx) {
-        if (editSession == null) return;
-        final EditText et = new EditText(this);
-        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        et.setMinLines(3);
-        et.setGravity(Gravity.TOP | Gravity.START);
-        et.setText(editSession.textOf(idx));
-        et.setSelection(et.getText().length());
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.edit_para_title, idx + 1))
-                .setView(et)
-                .setPositiveButton(R.string.ok, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        editSession.setText(idx, et.getText().toString());
-                        docxView.setSession(editSession);
+                    public void onClick(DialogInterface dlg, int w) {
+                        copyToClipboard(txt);
                     }
                 })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
     }
 
-    private void paragraphMenu(final int idx) {
-        if (editSession == null) return;
-        final boolean top = editSession.isTopLevel(idx);
-        final String[] items = {
-                getString(R.string.edit_text),
-                getString(R.string.edit_insert_after),
-                getString(R.string.edit_delete),
-                getString(R.string.align_title)
-        };
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.edit_para_title, idx + 1))
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
-                            editParagraph(idx);
-                        } else if (which == 1) {
-                            insertParagraph(idx, top);
-                        } else if (which == 2) {
-                            deleteParagraph(idx, top);
-                        } else {
-                            alignMenu(idx);
-                        }
-                    }
-                })
-                .show();
-    }
-
-    private void insertParagraph(final int idx, boolean top) {
-        if (!top) {
-            Toast.makeText(this, R.string.edit_not_top_level, Toast.LENGTH_LONG).show();
+    /** ⋯ → 复制全文：整篇（含表格里的段落）一次复制。 */
+    private void copyAllText() {
+        if (docxModel == null) return;
+        String all = DocxText.allText(docxModel);
+        if (all.trim().length() == 0) {
+            Toast.makeText(this, R.string.copy_empty, Toast.LENGTH_SHORT).show();
             return;
         }
-        final int id = editSession.insertAfter(idx);
-        docxView.setSession(editSession);
-        final EditText et = new EditText(this);
-        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        et.setMinLines(2);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.edit_new_para_title)
-                .setView(et)
-                .setPositiveButton(R.string.ok, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        editSession.setInsertText(id, et.getText().toString());
-                        docxView.setSession(editSession);
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        copyToClipboard(all);
     }
 
-    private void deleteParagraph(int idx, boolean top) {
-        if (!top) {
-            Toast.makeText(this, R.string.edit_not_top_level, Toast.LENGTH_LONG).show();
-            return;
+    private void copyToClipboard(String text) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text));
+        // Android 13+ 系统自己会弹「已复制」，再弹自己的就重了
+        if (Build.VERSION.SDK_INT < 33) {
+            Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
         }
-        if (idx >= editSession.paragraphCount() - 1) {
-            Toast.makeText(this, R.string.edit_last_para_keep, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        editSession.setDeleted(idx, true);
-        docxView.setSession(editSession);
-    }
-
-    private void alignMenu(final int idx) {
-        final String[] items = {
-                getString(R.string.align_left),
-                getString(R.string.align_center),
-                getString(R.string.align_right),
-                getString(R.string.align_justify)
-        };
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.align_title)
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        int align = which == 0 ? DocxModel.ALIGN_LEFT
-                                : which == 1 ? DocxModel.ALIGN_CENTER
-                                : which == 2 ? DocxModel.ALIGN_RIGHT
-                                : DocxModel.ALIGN_JUSTIFY;
-                        editSession.setAlign(idx, align);
-                        docxView.setSession(editSession);
-                    }
-                })
-                .show();
-    }
-
-    private void saveAs() {
-        if (docxSource == null || editSession == null) return;
-        if (!editSession.isDirty()) {
-            Toast.makeText(this, R.string.save_nothing, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String name = DocxSaver.suggestName(docName);
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-        i.putExtra(Intent.EXTRA_TITLE, name);
-        try {
-            startActivityForResult(i, REQ_SAVE_DOCX);
-        } catch (Exception e) {
-            Toast.makeText(this, getString(R.string.save_failed, String.valueOf(e)),
-                    Toast.LENGTH_LONG).show();
-        }
-    }
-
-    /** 生成新文件 → 回读校验 → 通过后才写到你选的位置（实现见 DocxSaver）。 */
-    private void writeTo(Uri target) {
-        Toast.makeText(this, R.string.save_running, Toast.LENGTH_SHORT).show();
-        saver.saveTo(docxSource, editSession, target, new DocxSaver.Callback() {
-            @Override
-            public void onFinished(String error) {
-                if (error == null) {
-                    Toast.makeText(ReaderActivity.this, R.string.save_ok, Toast.LENGTH_LONG).show();
-                } else {
-                    Toast.makeText(ReaderActivity.this,
-                            getString(R.string.save_failed, error), Toast.LENGTH_LONG).show();
-                }
-            }
-        });
     }
 
     private void openDocxUri(Uri uri) {
@@ -904,7 +975,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     public void onReady(int count) {
         ready = true;
         // 恢复上次的倍率（锁定状态不恢复，默认不锁）
-        float saved = prefs.pdfZoom();
+        float saved = prefs.pdfZoom(docKey);
         if (saved > 0.1f) pageView.setZoomLevel(saved);
         if (lastPage > 0 && lastPage < count) pageView.jumpToPage(lastPage);
         updatePageInfo(pageView.currentPage(), count);
@@ -919,8 +990,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     @Override
     public void onError(String message) {
-        // PdfPageView 自身会把错误信息画在页面上；这里只收拢按钮状态
-        btnJump.setEnabled(false);
+        // PdfPageView 自身会把错误信息画在页面上；顶栏按钮保持可用即可
     }
 
     @Override
@@ -928,14 +998,47 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         super.onPause();
         if (docKey != null && pageView != null && pageView.pageCount() > 0) {
             prefs.setLastPage(docKey, pageView.currentPage());
-            prefs.setPdfZoom(pageView.currentZoom());
+            prefs.setPdfZoom(docKey, pageView.currentZoom());
         }
     }
 
     @Override
     protected void onDestroy() {
+        if (overview != null) overview.close();
         if (pageView != null) pageView.close();
         if (txtView != null) txtView.close();
         super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ 页面总览（v2.4）
+
+    private void openOverview() {
+        if (overview == null || pageView.getVisibility() != View.VISIBLE) return;
+        if (pageView.pageCount() <= 0) {
+            Toast.makeText(this, R.string.overview_unavailable, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 面板盖住整屏，正文那边的渲染就没必要排队了
+        pageView.setPaused(true);
+        overview.open(pageView, night);
+        overview.setAlpha(0f);
+        overview.animate().alpha(1f).setDuration(140).start();
+    }
+
+    private void closeOverview() {
+        if (overview == null || !overview.isOpen()) return;
+        overview.animate().cancel();
+        overview.setAlpha(1f);
+        overview.close();
+        pageView.setPaused(false);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (overview != null && overview.isOpen()) {
+            closeOverview();
+            return;
+        }
+        super.onBackPressed();
     }
 }

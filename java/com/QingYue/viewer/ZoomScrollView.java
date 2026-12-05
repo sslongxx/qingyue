@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.content.Context;
 import android.graphics.Canvas;
@@ -33,7 +33,8 @@ public abstract class ZoomScrollView extends View {
         void onTap();
     }
 
-    protected static final float MIN_ZOOM = 0.5f;
+    /** v2.6.4：下限放到 16%，配合"只保留适应宽度"后统一成 16%~400%。 */
+    protected static final float MIN_ZOOM = 0.16f;
     protected static final float MAX_ZOOM = 4f;
     protected static final float DOUBLE_TAP_ZOOM = 2.5f;
 
@@ -43,6 +44,19 @@ public abstract class ZoomScrollView extends View {
     protected int viewW;
     protected int viewH;
     protected boolean night;
+
+    // ---- 快速滚动条（v2.3）：右侧细轨道 + 可拖动滑块 + 拖动时的进度气泡
+    /** 空闲时的不透明度：完全不画的话用户根本发现不了这条轨道。 */
+    private static final float FAST_IDLE_ALPHA = 0.55f;
+    private static final int FAST_FADE_DELAY_MS = 900;
+    private static final float FAST_TOUCH_DP = 30f;   // 右边缘多宽算「抓住滚动条」
+    private static final float FAST_MIN_THUMB_DP = 44f;
+
+    private boolean fastBarEnabled = true;
+    private boolean fastBarDragging;
+    private float fastBarAlpha = FAST_IDLE_ALPHA;
+    private int fastBarInset;                        // 顶栏高度：滚动条从它下面开始
+    private final FastScrollPainter fastBarPainter = new FastScrollPainter();
 
     private final Scroller scroller;
     private final GestureDetector gestures;
@@ -86,6 +100,15 @@ public abstract class ZoomScrollView extends View {
     }
 
     /**
+     * 滚动位置变化后的回调（手指拖动、惯性、跳页、缩放都会触发）。
+     *
+     * v1.9 之前 PdfPageView 只在"打开/跳页/尺寸变化"时更新当前页，
+     * 手指一路滑下去页码一直停在第 1 页；这个钩子就是补这条线的。
+     */
+    protected void onScrollChanged() {
+    }
+
+    /**
      * 缩放"稳定下来"的回调：捏合松手、或双击缩放结束时各调一次。
      *
      * 与 {@link #onScaleChanged()} 分开是有意的：捏合过程中每帧都会缩放，
@@ -112,7 +135,12 @@ public abstract class ZoomScrollView extends View {
     }
 
     protected int backgroundColor() {
-        return night ? 0xFF121212 : 0xFFFFFFFF;
+        return themeColor(R.attr.pageBg, night ? 0xFF0F1216 : 0xFFF2F6FC);
+    }
+
+    /** 取当前主题里的颜色（实现见 {@link ThemeColors}）。 */
+    protected int themeColor(int attr, int fallback) {
+        return ThemeColors.resolve(getContext(), attr, fallback);
     }
 
     // ------------------------------------------------------------ 对外 API
@@ -139,9 +167,9 @@ public abstract class ZoomScrollView extends View {
         return zoomLocked;
     }
 
-    /** 直接设定倍率（保持视口中心不动），供倍率滑块使用。 */
+    /** 直接设定倍率（保持视口中心不动），参数是**显示倍率**，供倍率滑块使用。 */
     public void setZoomLevel(float z) {
-        setZoom(z, viewW / 2f, viewH / 2f);
+        setZoom(zoomToInternal(z), viewW / 2f, viewH / 2f);
     }
 
     public void setNight(boolean n) {
@@ -156,7 +184,36 @@ public abstract class ZoomScrollView extends View {
     }
 
     public float currentZoom() {
-        return zoom;
+        return displayZoom();
+    }
+
+    /**
+     * 对外显示的倍率（v2.6.3）。
+     *
+     * 内部 zoom 是"相对基准宽度的倍数"，而基准宽度在两种适应模式下不一样
+     * （适应宽度 = 屏宽，适应整页 = 按页高算出来的更窄宽度）。
+     * 直接把内部 zoom 显示成百分比，就会出现"两个 100% 大小完全不同"。
+     * 子类把内部值换算成"相对适应宽度"的百分比再给外面看，数字才有可比性。
+     */
+    protected float displayZoom() {
+        return zoom * zoomDisplayFactor();
+    }
+
+    /** 内部 zoom → 显示倍率的换算系数（1 表示两者一致）。 */
+    protected float zoomDisplayFactor() {
+        return 1f;
+    }
+
+    /** 把"显示倍率"换算回内部 zoom。 */
+    protected float zoomToInternal(float display) {
+        float f = zoomDisplayFactor();
+        return f > 0.01f ? display / f : display;
+    }
+
+    /** 通知外部"倍率变了"（显示口径）。 */
+    protected void notifyZoomSettled() {
+        onZoomSettled();
+        if (zoomListener != null) zoomListener.onZoomSettled(displayZoom());
     }
 
     /** 当前缩放下的内容总高度（px）：供外部显示进度或判断是否到底。 */
@@ -166,6 +223,7 @@ public abstract class ZoomScrollView extends View {
 
     public void scrollToY(float y) {
         scrollY = clamp(y, 0f, maxScrollY());
+        onScrollChanged();
         notifyProgress();
         invalidate();
     }
@@ -190,6 +248,7 @@ public abstract class ZoomScrollView extends View {
     }
 
     private void notifyProgress() {
+        showFastBar();
         if (listener == null) return;
         float max = maxScrollY();
         listener.onScrollProgress(max <= 0 ? 1f : clamp(scrollY / max, 0f, 1f));
@@ -216,10 +275,135 @@ public abstract class ZoomScrollView extends View {
         scrollX = cX * zoom - focusX;
         clampScroll();
         onScaleChanged();
-        onZoomSettled();
-        if (zoomListener != null) zoomListener.onZoomSettled(zoom);
+        onScrollChanged();
+        notifyZoomSettled();
         notifyProgress();
         invalidate();
+    }
+
+    // ------------------------------------------------------------ 快速滚动条
+
+    /** 关掉右侧滚动条（默认开）。 */
+    public void setFastBarEnabled(boolean on) {
+        if (fastBarEnabled == on) return;
+        fastBarEnabled = on;
+        invalidateFastBar();
+    }
+
+    /**
+     * 顶栏高度（px）。滚动条从顶栏下沿开始，否则进度 0 时滑块顶端正好被顶栏盖住，
+     * 那段区域的手势也被顶栏吃掉，拖不到最上面。
+     */
+    public void setFastBarInset(int px) {
+        fastBarInset = Math.max(0, px);
+        invalidateFastBar();
+    }
+
+    public boolean isFastBarEnabled() {
+        return fastBarEnabled;
+    }
+
+    /**
+     * 拖动气泡里显示的文字。默认 null = 用百分比；PDF 覆盖成「12 / 373」这样的页码。
+     *
+     * @param progress 0..1
+     */
+    protected String fastBarLabel(float progress) {
+        return null;
+    }
+
+    private float dp(float v) {
+        return v * density();
+    }
+
+    /** 1dp = 多少 px（探针里也能用同一个换算）。 */
+    private float density() {
+        return getResources().getDisplayMetrics().density;
+    }
+
+    private boolean fastBarVisible() {
+        return fastBarEnabled && viewW > 0 && viewH > 0 && maxScrollY() > 0.5f;
+    }
+
+    private float fastBarTrackTop() {
+        return Math.max(dp(8f), fastBarInset + dp(6f));
+    }
+
+    private float fastBarTrackH() {
+        return Math.max(0f, viewH - fastBarTrackTop() - dp(8f));
+    }
+
+    private float fastBarThumbH() {
+        return FastScrollGeometry.thumbHeight(
+                viewH, contentHeightZ1() * zoom, fastBarTrackH(), dp(FAST_MIN_THUMB_DP));
+    }
+
+    /** 当前进度（0..1）。 */
+    private float fastBarProgress() {
+        float max = maxScrollY();
+        return max <= 0f ? 0f : FastScrollGeometry.clamp01(scrollY / max);
+    }
+
+    /** 只重绘右侧那一条，避免整页重绘（PDF 一页重绘是几十毫秒的事）。 */
+    private void invalidateFastBar() {
+        if (viewW <= 0) {
+            invalidate();
+            return;
+        }
+        invalidate((int) (viewW - dp(120)), 0, viewW, viewH);
+    }
+
+    /** 滚动时把滚动条点亮，静置一会儿再淡回「低调可见」。 */
+    private void showFastBar() {
+        if (!fastBarVisible()) return;
+        if (fastBarDragging) {
+            fastBarAlpha = 1f;
+            invalidateFastBar();
+            return;
+        }
+        removeCallbacks(fastBarFade);
+        if (fastBarAlpha < 1f) {
+            fastBarAlpha = 1f;
+            invalidateFastBar();
+        }
+        postDelayed(fastBarFade, FAST_FADE_DELAY_MS);
+    }
+
+    private final Runnable fastBarFade = new Runnable() {
+        @Override
+        public void run() {
+            if (fastBarDragging) return;
+            if (fastBarAlpha <= FAST_IDLE_ALPHA + 0.01f) return;
+            fastBarAlpha = Math.max(FAST_IDLE_ALPHA, fastBarAlpha - 0.15f);
+            invalidateFastBar();
+            if (fastBarAlpha > FAST_IDLE_ALPHA + 0.01f) {
+                postDelayed(this, 45);
+            }
+        }
+    };
+
+    private void drawFastBar(Canvas canvas) {
+        if (!fastBarVisible()) return;
+
+        float trackTop = fastBarTrackTop();
+        float trackH = fastBarTrackH();
+        float thumbH = fastBarThumbH();
+        float progress = fastBarProgress();
+        float thumbTop = FastScrollGeometry.thumbTop(progress, trackTop, trackH, thumbH);
+        String label = fastBarDragging
+                ? FastScrollPainter.labelFor(fastBarLabel(progress), progress)
+                : null;
+
+        fastBarPainter.draw(canvas, viewW, viewH, trackTop, trackH, thumbTop, thumbH,
+                density(), fastBarDragging, night, fastBarAlpha, label);
+    }
+
+    /** 手指 y → 直接跳到对应进度（滑块中心跟手）。 */
+    private void dragFastBar(float y) {
+        float thumbH = fastBarThumbH();
+        float p = FastScrollGeometry.progressAt(y, fastBarTrackTop(), fastBarTrackH(), thumbH);
+        scrollToY(maxScrollY() * p);
+        invalidateFastBar();
     }
 
     // ------------------------------------------------------------ 绘制
@@ -240,6 +424,7 @@ public abstract class ZoomScrollView extends View {
         canvas.scale(z, z);
         onDrawContent(canvas);
         canvas.restore();
+        drawFastBar(canvas);
     }
 
     @Override
@@ -247,6 +432,7 @@ public abstract class ZoomScrollView extends View {
         if (scroller.computeScrollOffset()) {
             scrollX = clamp(scroller.getCurrX(), 0f, maxScrollX());
             scrollY = clamp(scroller.getCurrY(), 0f, maxScrollY());
+            onScrollChanged();
             notifyProgress();
             invalidate();
         }
@@ -255,12 +441,38 @@ public abstract class ZoomScrollView extends View {
     private void scrollByInternal(float dx, float dy) {
         scrollX = clamp(scrollX + dx, 0f, maxScrollX());
         scrollY = clamp(scrollY + dy, 0f, maxScrollY());
+        onScrollChanged();
         notifyProgress();
         invalidate();
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        // 右侧滚动条优先：从边缘按下即进入拖动，不再交给缩放手势
+        if (fastBarVisible()) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN
+                    && event.getX() >= viewW - dp(FAST_TOUCH_DP)) {
+                fastBarDragging = true;
+                scroller.forceFinished(true);
+                removeCallbacks(fastBarFade);
+                dragFastBar(event.getY());
+                return true;
+            }
+            if (fastBarDragging) {
+                if (action == MotionEvent.ACTION_MOVE) {
+                    dragFastBar(event.getY());
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    fastBarDragging = false;
+                    showFastBar();
+                    invalidateFastBar();
+                    return true;
+                }
+                return true;
+            }
+        }
         scaleDetector.onTouchEvent(event);
         gestures.onTouchEvent(event);
         return true;
@@ -344,8 +556,7 @@ public abstract class ZoomScrollView extends View {
         public void onScaleEnd(ScaleGestureDetector d) {
             // 不做档位吸附：松手后保持当前缩放
             onScaleChanged();
-            onZoomSettled();
-            if (zoomListener != null) zoomListener.onZoomSettled(zoom);
+            notifyZoomSettled();
             notifyProgress();
             invalidate();
         }

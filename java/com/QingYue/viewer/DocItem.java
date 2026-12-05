@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.net.Uri;
 
@@ -15,6 +15,9 @@ public final class DocItem {
     public static final int TYPE_DOC = 2;
     public static final int TYPE_OTHER = 3;
     public static final int TYPE_TXT = 4;
+    public static final int TYPE_EPUB = 5;
+    public static final int TYPE_PPTX = 6;
+    public static final int TYPE_PPT = 7;
 
     public final String name;
     public final File file;
@@ -54,13 +57,17 @@ public final class DocItem {
         if (n.endsWith(".docx")) return TYPE_DOCX;
         if (n.endsWith(".doc")) return TYPE_DOC;
         if (n.endsWith(".txt")) return TYPE_TXT;
+        if (n.endsWith(".epub")) return TYPE_EPUB;
+        if (n.endsWith(".pptx")) return TYPE_PPTX;
+        if (n.endsWith(".ppt")) return TYPE_PPT;
         return TYPE_OTHER;
     }
 
     /** 是否在文件列表中列出（当前版本：PDF / docx / doc / txt）。 */
     public static boolean isListable(String fileName) {
         int t = typeOf(fileName);
-        return t == TYPE_PDF || t == TYPE_DOCX || t == TYPE_DOC || t == TYPE_TXT;
+        return t == TYPE_PDF || t == TYPE_DOCX || t == TYPE_DOC || t == TYPE_TXT
+                || t == TYPE_EPUB || t == TYPE_PPTX || t == TYPE_PPT;
     }
 
     /** 「记住上次阅读位置」用的稳定键。 */
@@ -73,6 +80,9 @@ public final class DocItem {
             case TYPE_PDF: return "PDF";
             case TYPE_DOCX: return "DOCX";
             case TYPE_TXT: return "TXT";
+            case TYPE_EPUB: return "EPUB";
+            case TYPE_PPTX: return "PPTX";
+            case TYPE_PPT: return "PPT";
             case TYPE_DOC: return "DOC";
             default: return "目录";
         }

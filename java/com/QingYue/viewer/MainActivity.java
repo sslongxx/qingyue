@@ -1,9 +1,11 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -15,6 +17,8 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -34,8 +38,13 @@ public class MainActivity extends Activity {
 
     private Prefs prefs;
     private ListView listView;
-    private TextView pathView, emptyView, hintView, titleView;
-    private Button btnUp, btnOpen, btnGrant;
+    private TextView pathView, emptyView, hintView, titleView, countView;
+    private ImageButton btnUp, btnOpen;
+    private Button btnGrant;
+    /** 空文件夹时的整块提示（图标 + 文字）。 */
+    private View emptyGroup;
+    /** 卡片底色：用来给类型图标配一块"淡色底"。 */
+    private int cardBgColor;
     private final List<DocItem> items = new ArrayList<>();
     private Adapter adapter;
     private File current;
@@ -52,10 +61,13 @@ public class MainActivity extends Activity {
         pathView = (TextView) findViewById(R.id.path);
         listView = (ListView) findViewById(R.id.list);
         emptyView = (TextView) findViewById(R.id.empty);
+        emptyGroup = findViewById(R.id.emptyGroup);
         hintView = (TextView) findViewById(R.id.hint);
-        btnUp = (Button) findViewById(R.id.btnUp);
-        btnOpen = (Button) findViewById(R.id.btnOpen);
+        countView = (TextView) findViewById(R.id.count);
+        btnUp = (ImageButton) findViewById(R.id.btnUp);
+        btnOpen = (ImageButton) findViewById(R.id.btnOpen);
         btnGrant = (Button) findViewById(R.id.btnGrant);
+        cardBgColor = ThemeColors.resolve(this, R.attr.cardBg, 0xFFFFFFFF);
 
         adapter = new Adapter();
         listView.setAdapter(adapter);
@@ -181,7 +193,10 @@ public class MainActivity extends Activity {
                 "application/pdf",
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 "application/msword",
-                "text/plain"});
+                "text/plain",
+                "application/epub+zip",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "application/vnd.ms-powerpoint"});
         try {
             startActivityForResult(i, REQ_OPEN_DOCUMENT);
         } catch (Exception e) {
@@ -232,18 +247,22 @@ public class MainActivity extends Activity {
 
         if (!readable) {
             emptyView.setText(R.string.no_permission_dir);
-            emptyView.setVisibility(View.VISIBLE);
+            emptyGroup.setVisibility(View.VISIBLE);
         } else if (found.isEmpty()) {
             emptyView.setText(R.string.empty_dir);
-            emptyView.setVisibility(View.VISIBLE);
+            emptyGroup.setVisibility(View.VISIBLE);
         } else {
-            emptyView.setVisibility(View.GONE);
+            emptyGroup.setVisibility(View.GONE);
         }
 
         pathView.setText(dir.getAbsolutePath());
-        titleView.setText(getString(R.string.app_name) + " · "
-                + getString(R.string.file_count, FileScanner.countDocs(found)));
-        btnUp.setEnabled(!dir.getAbsolutePath().equals(FileScanner.root().getAbsolutePath()));
+        String dirName = dir.getName();
+        titleView.setText(dirName == null || dirName.length() == 0
+                ? getString(R.string.app_name) : dirName);
+        countView.setText(getString(R.string.file_count, FileScanner.countDocs(found)));
+        boolean atRoot = dir.getAbsolutePath().equals(FileScanner.root().getAbsolutePath());
+        btnUp.setEnabled(!atRoot);
+        btnUp.setAlpha(atRoot ? 0.35f : 1f);
     }
 
     // ---------- 列表适配器 ----------
@@ -251,14 +270,36 @@ public class MainActivity extends Activity {
     private int colorFor(int type) {
         switch (type) {
             case DocItem.TYPE_PDF:
-                return getResources().getColor(R.color.badge_pdf);
+                return getResources().getColor(R.color.type_pdf);
             case DocItem.TYPE_DOCX:
-                return getResources().getColor(R.color.badge_docx);
+            case DocItem.TYPE_DOC:
+                return getResources().getColor(R.color.type_docx);
             case DocItem.TYPE_TXT:
-                return getResources().getColor(R.color.badge_doc);
+                return getResources().getColor(R.color.type_txt);
+            case DocItem.TYPE_EPUB:
+                return getResources().getColor(R.color.type_epub);
+            case DocItem.TYPE_PPTX:
+            case DocItem.TYPE_PPT:
+                return getResources().getColor(R.color.type_pptx);
             default:
-                return getResources().getColor(R.color.badge_doc);
+                return getResources().getColor(R.color.type_dir);
         }
+    }
+
+    /** 把类型色淡化后铺在图标底下（比值越小越淡）。 */
+    private int tintOver(int color, float ratio) {
+        int r = Math.round(Color.red(color) * ratio + Color.red(cardBgColor) * (1 - ratio));
+        int g = Math.round(Color.green(color) * ratio + Color.green(cardBgColor) * (1 - ratio));
+        int b = Math.round(Color.blue(color) * ratio + Color.blue(cardBgColor) * (1 - ratio));
+        return Color.rgb(r, g, b);
+    }
+
+    private GradientDrawable typeTile(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.RECTANGLE);
+        d.setCornerRadius(getResources().getDisplayMetrics().density * 12f);
+        d.setColor(tintOver(color, 0.14f));
+        return d;
     }
 
     private static String formatSize(long bytes) {
@@ -270,7 +311,7 @@ public class MainActivity extends Activity {
 
     private static String formatDate(long millis) {
         if (millis <= 0) return "";
-        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(millis));
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(millis));
     }
 
     private final class Adapter extends BaseAdapter {
@@ -296,18 +337,22 @@ public class MainActivity extends Activity {
                 v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_file, parent, false);
             }
             DocItem it = items.get(position);
-            TextView badge = (TextView) v.findViewById(R.id.badge);
+            ImageView badge = (ImageView) v.findViewById(R.id.badge);
             TextView name = (TextView) v.findViewById(R.id.name);
             TextView meta = (TextView) v.findViewById(R.id.meta);
+            TextView typeLabel = (TextView) v.findViewById(R.id.typeLabel);
 
+            int color = it.isDir ? getResources().getColor(R.color.type_dir) : colorFor(it.type);
             name.setText(it.name);
+            badge.setImageResource(it.isDir ? R.drawable.ic_folder : R.drawable.ic_file);
+            badge.setColorFilter(color);
+            badge.setBackground(typeTile(color));
+            typeLabel.setTextColor(color);
             if (it.isDir) {
-                badge.setText("目录");
-                badge.setTextColor(0xFF616161);
-                meta.setText("文件夹");
+                typeLabel.setText("目录");
+                meta.setText(getString(R.string.folder_label));
             } else {
-                badge.setText(it.badge());
-                badge.setTextColor(colorFor(it.type));
+                typeLabel.setText(it.badge());
                 meta.setText(formatSize(it.size) + "  ·  " + formatDate(it.modified));
             }
             return v;
