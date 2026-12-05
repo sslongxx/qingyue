@@ -52,6 +52,8 @@ SIGN=0 bash build.sh     # 产出 dist/pdfviewer-vX.Y-unsigned.apk
 
 1. 改版本号：`build.sh` 顶部的 `VERSION_CODE` / `VERSION_NAME`，以及
    `AndroidManifest.xml` 的 `android:versionCode` / `android:versionName`（两处要一致）。
+   版本号规则见 NOTES「七、改代码时的规矩」第 19 条：大改第一位、加功能第二位、
+   优化/修 bug 第三位；`versionCode` 每次 +1。
 2. 构建：`bash build.sh`。
 3. 记下两个指纹（构建日志里会打印）：
 

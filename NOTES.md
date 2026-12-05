@@ -8,18 +8,28 @@
 | 文件 | 管什么 | 备注 |
 |---|---|---|
 | `MainActivity` | 文件列表、权限引导、系统「打开文件」 | |
-| `ReaderActivity` | 阅读界面的胶水：打开文档、顶栏按钮、编辑弹窗 | 依赖下面所有 |
+| `ReaderActivity` | 阅读界面的胶水：打开文档、顶栏按钮、复制弹窗 | 依赖下面所有 |
 | `ZoomScrollView` | 连续滚动 + 缩放 + 惯性的**唯一实现** | 被两个阅读视图继承 |
 | `PdfPageView` | PDF：渲染、位图缓存、页面排版 | 继承 `ZoomScrollView` |
 | `TxtView` | TXT：字号、绘制、与后台排版的胶水 | 继承 `ZoomScrollView` |
 | `TxtDocument` | TXT 分块读 + 编码探测 + 折行索引 | 纯 IO/排版，可 headless 验证 |
+| `TxtEncoding` | 编码判定（UTF-8 前缀 / UTF-16 猜测） | 纯函数，有探针（v2.8.1） |
+| `EpubLoader` | EPUB：OPF/NCX/nav 解析 + 正文抽成 txt | 纯 IO/正则，可 headless 验证 |
+| `PptxLoader` | PPTX：spTree 遍历 → `DocxModel` | 纯 IO/XML，可 headless 验证 |
 | `DocxView` | docx：把模型排版成绘制指令流 | 继承 `ZoomScrollView` |
 | `DocxModel` / `DocxLoader` | docx 中间模型 / OOXML 解析 | 纯数据、纯解析，不碰界面 |
-| `DocxEditSession` | 编辑指令集 + 撤销重做快照 | 纯数据，非破坏性 |
-| `DocxWriter` | 把编辑写回 docx（只改被碰过的段落） | 纯 IO |
-| `DocxSaver` | 保存管线：备份、生成、校验、落盘 | 用 `DocxWriter` |
+| `DocxText` | 从模型取「可复制纯文本」（按段 / 整篇） | 纯函数，有探针 |
 | `NightFilter` | 智能反色（只反灰阶像素） | 纯函数 |
+| `PageOverviewView` | 页面总览：手势/惯性 + 缩略图请求与缓存 | 只做 PDF |
+| `PageOverviewGeometry` | 总览网格的列数/格子/命中/可见范围 | 纯算术，可 headless 验证 |
+| `PageOverviewPainter` | 总览的绘制（标题栏、格子、页码、当前页标记） | 纯 Canvas，可出图验证 |
+| `FastScrollGeometry` / `FastScrollPainter` | 右侧快速滚动条的几何 / 绘制 | 同上，各自有探针 |
+| `RenderWindow` | 渲染任务「还值不值得做」的判定 | 纯算术，v2.3.1 修积压用 |
 | `Prefs` | 本地设置 | |
+| `ThemeColors` | 主题取色（唯一实现） | 纯静态，别在别处再抄一份 |
+| `DocTypes` | 扩展名/MIME → 文档类型 | 纯函数，有探针 |
+| `ThumbCache` | 总览的缩略图缓存与淘汰 | 纯数据，有探针 |
+| `ReaderMorePanel` | ⋯ 浮层的视图构建 | 只负责摆行，菜单项由 Activity 给 |
 
 有一条经验值得记住：**纯函数/纯数据的部分（模型、解析、写回、滤镜）都能在 app_process 里
 headless 验证；绑在 View/Activity 上的只能真机试。** 所以新功能尽量往前者放——
@@ -27,33 +37,45 @@ headless 验证；绑在 View/Activity 上的只能真机试。** 所以新功�
 
 ## 二、构建环境
 
-### 0. 环境重装过，先跑自检
-2026-10-18 重装 App 把 `$HOME` 里的 JDK/aapt2/android-sdk 一起清掉了，工作区（`/sdcard`）没丢。
-现在恢复流程是：
-
+### 0. 先跑自检；环境已经换过一次，别照抄旧路径
 ```bash
 bash tools/check-env.sh          # 只读自检，一条命令看还缺什么
-bash tools/install-toolchain.sh  # 缺就重建：装 JDK17 + aapt2 + d8 + apksigner + android-34/28 jar
 source tools/env.sh              # 交互式排查时把 PATH/JAVA_HOME 装进当前 shell
 ```
 
-**离线恢复**：本机工作区里的 `../toolchain-backup/`（不在本仓库，233 MB 压缩 / 790 MB 解包）
-是当时环境打的包，重装后不联网也能还原：
+**2026-11-05：环境从「Termux 派生 + Android 16」换成了「proot Ubuntu 24.04 + Android 9」**，
+工具链整个重建过一次。现在这套是这样装的（都是联网装，`PREFIX` 探测见下面的 `prefix.sh`）：
 
-```bash
-bash ../toolchain-backup/restore.sh
-```
+| 组件 | 位置 | 怎么来的 |
+|---|---|---|
+| JDK 17 | `/usr/lib/jvm/java-17-openjdk-arm64` | `apt-get install openjdk-17-jdk-headless`（装完若卡在 man 软链，`mkdir -p /usr/share/man/man1 && dpkg --configure -a`） |
+| `aapt2` | `/root/toolchain/bin/aapt2`（**包装脚本**）+ `aapt2.bin` | Termux 的 aarch64 deb（USTC 镜像），依赖库放在 `/root/toolchain/lib-aapt2` |
+| `d8` / `apksigner` | `/root/toolchain/bin/` + `share/java/*.jar` | Termux 的 `d8`/`apksigner` deb 里就是两个 jar，包装脚本改成调系统 `java` |
+| `android.jar` | `$HOME/android-sdk/platforms/android-34`（= `platform-34-ext7_r03.zip`）、`android-28`（`platform-28_r06.zip`）、`android-26`（`platform-26_r02.zip`） | 直接从 dl.google.com 下 platform zip，**不用 sdkmanager**（省掉 150 MB cmdline-tools） |
 
-快照只含工具链文件，不含 deb 缓存，`lib/jvm/java-21-openjdk` 也排除了（实测 d8/apksigner
-走 PATH 里的 java 17，用不到 21）。
+三条都是踩出来的：
 
-`install-toolchain.sh` 是幂等的（工具齐全就直接跳过，`FORCE=1` 才重装），但它装的东西在
-App 私有目录里，**卸载重装 = 全没**；所以每次大改环境后至少跑一次 `check-env.sh` 存个底。
-工具链本身仍是 aarch64 原生 + 纯 Java，没有 Gradle。
+- **`aapt2` 是 bionic 二进制，它的库不能并进全局 `LD_LIBRARY_PATH`**。一旦并进去，glibc 的
+  `java` 就会优先加载到 bionic 的 `libz.so`/`libc++_shared.so` 而崩。所以装成一个包装脚本，
+  只给自己设库路径；`/root/toolchain/lib` 这个目录故意不存在。
+- 路径差异不再散在各脚本里：`tools/prefix.sh` 一份，`build.sh` / `run_probe.sh` /
+  `api28_compat_check.sh` / `env.sh` / `check-env.sh` 都 `.` 它。
+- `install-toolchain.sh` 是给 Termux 系环境用的（它假设 `OLD_PREFIX=com.termux` 且 JDK 也来自
+  Termux）；proot 这套别直接跑它，按上表装。它仍然是幂等的，Termux 环境上照旧可用。
 
-**恢复验证**（2026-10-18 重装后）：`run_probe.sh ... PdfViewProbe <测试pdf>` 的出图与
-`生成文件/pdfview_after_0.png` **逐字节相同**（md5 `4908777f…`），说明 aapt2/javac/d8/
-app_process/Skia 整条链路恢复得和重装前完全一致。
+**实测**（2026-11-05）：`bash build.sh` 全流程 **18 秒**，产物 259 474 字节，证书 SHA-256 仍是
+`85ba51e8…`（和 RELEASING.md 一致）。与线上那个 v2.2 APK 逐条对比：**18 个 zip 条目 CRC 全同、
+`classes.dex` md5 相同**（`c412df47…`），只是整个文件的 md5 不同 —— 因为 `build.sh` 没固定 zip
+时间戳，**构建不可字节复现**。所以 APK 之间别用 `cmp` 下结论，要比就比条目 CRC / dex。
+（顺带：`dist/qingyue-v2.2.apk` 保留的是线上发布的那一份，`build.sh` 会覆盖它，要留就先备份。）
+
+**恢复验证**：`api28_compat_check.sh` 通过（6 条都是被 `SDK_INT >= R` 守护的），
+`PdfPageProbe` 能识别坏页（`docs/test-missing-pages.pdf` 第 3 页
+`IllegalStateException: cannot load page` —— 正是 Android 9 老 PDFium 的行为），
+`DocxProbe` 解析正常。**需要 View 的探针（`PdfViewProbe` / `DocxRenderProbe` / `TxtViewProbe` /
+`EpubProbe`）在这台机器上跑不起来**，原因见坑 37–39。
+
+**旧的离线备份已经没了**：`../toolchain-backup/`（233 MB 压缩）在换机时没带过来，别再指望它。
 
 ### 1. 官方 `aapt2` / `zipalign` 在手机上跑不了
 SDK 里带的是 linux x86_64 程序，本机是 aarch64。所以构建用的是：Termux 的 aarch64 `aapt2`
@@ -75,6 +97,14 @@ SDK 里带的是 linux x86_64 程序，本机是 aarch64。所以构建用的是
 - 路径含空格，javac 的 `@argfile` 会按空白切分 → 构建脚本一律先把源码拷到 `$HOME` 再编译。
 - **写入对 bash 有可见性延迟**，`mtime` 判定不可靠 → `tools/run_probe.sh` 改成每次都重建探针，
   并打印关键源文件的字节数。曾经因为跑到旧代码，得出过错误结论。
+
+### 66. 版本号有两处，aapt2 的 `--version-code` 盖不过清单
+
+`build.sh` 把 `--version-code/--version-name` 传给 aapt2，但 `AndroidManifest.xml` 里也写着
+`android:versionCode/versionName` 时，**清单里的值赢**，而且 aapt2 不会报错。v2.7.0 第一次构建
+就是这样：脚本改成 28/2.7.0，产物 `aapt2 dump badging` 仍是 27/2.6.7，文件名却是 v2.7.0。
+两个地方必须一起改（RELEASING 第 1 步也这么写）。打完包用
+`aapt2 dump badging dist/<apk> | head -1` 核对一次，别只看文件名。
 
 ## 三、手势与滚动（`ZoomScrollView`）
 
@@ -105,7 +135,11 @@ v1.0 把缩放吸附到 {1x, 1.5x, 2x, 3x}，用户捏到 1.2x 松手就跳回 1
 ### 10. 加密 PDF 打不开是系统限制，不是 bug
 `PdfRenderer` 没有密码接口，遇到加密文档直接抛 `SecurityException`。要支持就得自研 PDF 加密。
 
-## 五、docx 解析、渲染与写回
+## 五、docx 解析、渲染（与 v2.7.0 已删除的写回）
+
+> **v2.7.0 起 docx 不再支持编辑**：`DocxEditSession` / `DocxWriter` / `DocxSaver`
+> 及 Activity 里的编辑流程已删除（取回见 `dist/pdfviewer-docx-edit-removed-v2.6.7.zip`）。
+> 下面 11–15 条是当年的记录，真要恢复写回时再照着重踩一遍。
 
 ### 11. 判断"这段要不要改"不能用 `topLevel`
 `DocxWriter` 里一开始用 `topLevel` 判断是否替换 `<w:t>`，但那个标志只在 `<w:p>` 上成立，
@@ -205,6 +239,114 @@ UTF-8/GBK 的多字节字符会被切成两半，屏幕上就是乱码方块。
 左上角快捷条（字号/倍率滑块）默认 `GONE`，`getHeight()` 返回 0。
 拿它给 TXT 算顶部留白，第一行会被滑块盖住。现在按固定值（42dp）预留。
 
+## 六点七、EPUB（v1.9）
+
+EPUB 是「顺带支持」的功能，做法是**把书抽成 txt 交给 TxtView**，不写第二套渲染：
+
+```
+epub.zip
+  ├─ META-INF/container.xml → OPF 路径
+  ├─ content.opf → manifest / spine / 标题 / NCX 引用
+  ├─ toc.ncx   (EPUB2) 或 nav.xhtml (EPUB3) → 目录
+  └─ 每个 spine 项：XHTML → 纯文本 → 追加到缓存 txt
+```
+
+目录条目只记 `(标题, 章节起始字符偏移)`，点击时调 `TxtView.jumpToCharOffset()`——
+TxtDocument 里行索引就是按字符偏移排的，二分一下就知道该滚到哪一行。
+
+### 26. 英文断词回退不能把「扫描下界」当断点
+
+「不要在单词中间断行」的实现是：断点落在字母中间时往回找空格。找不到空格时，
+**必须保留原来的断点**。曾经写成 `cut = back`（back 是循环停下时的下标，可能已经退到
+`p+1`），于是没有空格的中英混排段落会变成一行一个字。
+
+正确做法：找到空格就退到空格；找不到就把整个单词挪到下一行（退到单词首字母）；
+整行只有一个超长单词时才硬切。
+
+### 27. NCX 里的 `<docTitle>` 也有 `<text>`
+
+用正则抓 `<text>…</text>` + `<content src>` 配对时，如果不限定在 `<navMap>` 内，
+第一个匹配到的是书名（`<docTitle><text>书名</text></docTitle>`），目录第一条就变成书名。
+
+### 28. 章节偏移要记在分隔空行之后
+
+生成 txt 时章节之间写 `\n\n`。如果先记 `start[i]` 再写这两个换行，偏移会指向空行，
+跳章后标题会出现在屏幕第二行（上面多出一条上一章的尾巴）。顺序必须是：
+写分隔 → 记偏移 → 写正文。
+
+### 29. EPUB 的验证方式
+
+```bash
+python3 tools/make_test_epub.py docs
+bash tools/run_probe.sh ...EpubProbe docs/test-epub-long.epub /tmp/epub
+```
+
+探针会打印 `TITLE / CHAPTERS / TOC i offset=…`、跳章后的 `scrollY`，并把每章开头渲染成
+`_tocN.png`。scrollY 应当随章节单调递增；图片里章节标题应当贴在最上面。
+
+## 六点九、PPTX（v1.10）
+
+PPTX 走的是「**解析成 DocxModel，交给 docx 的文档流渲染**」，不写第三套渲染：
+
+```
+ppt/presentation.xml → sldIdLst + rels → 幻灯片顺序
+ppt/slides/slideN.xml → p:spTree
+    p:sp（文字） → a:txBody → a:p → a:r（sz/b/i/u/颜色）
+    p:pic（图片）→ a:blip r:embed → rels → ppt/media/*
+    p:grpSp（组合）→ 递归
+    p:graphicFrame（表格）→ 按行合并
+```
+
+版式（坐标、母版继承、主题字体、自动缩排）一律不做——这是有意的取舍，见 CHANGELOG。
+
+### 30. 标题占位符会重复
+
+标题占位符（`p:ph type="title"`）的文字既被拿去当页眉，又被当正文段落输出，
+结果每页最上面出现两遍标题。现在标题占位符只进页眉，不再进正文。
+
+### 31. 表格别按段落逐个输出
+
+表格 XML 里每个单元格是一串 `a:p`。如果见 `a:p` 就输出一段，表格会变成**一格一行**。
+正确做法是在 `a:tr` 层收拢：把一个 `a:tc` 里的段落文字拼成一个单元格，
+整行用 ` | ` 连起来输出成一段。
+
+### 32. `schemeClr` 在 `rPr` 里面
+
+主题色是 `<a:rPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:rPr>`。
+测试文件里如果把 `solidFill` 写成 `rPr` 的兄弟节点，解析器读不到，看起来像"主题色没实现"。
+另外 `sz` 单位是 1/100 pt，转 `DocxModel.sizeHalfPt` 要除以 50。
+
+### 33. 图片必须按像素数过滤
+
+`DocxView` 会把每张图片整张解码成 Bitmap。几十张手机照片直接 OOM。
+`PptxLoader` 从 PNG/JPEG 头里读宽高，超过 250 万像素、单张 4 MB、总量 16 MB 就省略，
+并在文末提示省略了几张。读不出尺寸的格式（EMF/SVG）同样省略。
+
+### 34. 验证方式
+
+```bash
+python3 tools/make_test_pptx.py docs docs/icon-adaptive-circle.png
+bash tools/run_probe.sh ...PptxProbe docs/test-slides.pptx /tmp/pptx 1080 1400 2
+```
+
+看控制台段落列表（`[b]` 加粗、`[•]` 项目符号、`[IMG]` 图片）和渲染出的 PNG。
+
+## 六点六、大 PDF 与 emoji（v2.2）
+
+### 35. 启动时别逐页 `openPage`
+
+`PdfRenderer.openPage()` 不只是读个尺寸：PDFium 会解析页面对象，Android 9 的旧版本还会解析内容。
+几千页的 PDF 在启动时全跑一遍，就是用户感知的"加载好久"。
+
+现在的策略：**首页快速打开 + 后台分块补测**。补测结果只在用户还没滚动时应用到排版
+（`scrollY <= 1`），否则停止——重排会让阅读位置跳走，这个取舍写在这里免得以后有人"优化"回去。
+
+### 36. emoji 只在渲染层替换
+
+docx 的写回是"外科手术"，解析层要是把 emoji 换成空格，用户改一段文字保存后原文件里的 emoji 就没了。
+所以替换放在 `DocxView` / `TxtView` 的绘制路径上（`TextCompat.sanitize`），
+判断规则：非 BMP、变体选择符、ZWJ、keycap → 空格；BMP 普通符号保留。
+
 ## 六点八、启动器图标（v1.8）
 
 图标是**自适应图标**：`res/mipmap-anydpi-v26/ic_launcher.xml` 引用前景位图 + 背景色。
@@ -228,33 +370,458 @@ bash build.sh
 - **不引 Pillow**：这个工程的构建不依赖第三方包，图标又只在换图时生成一次，所以
   `make_launcher_icon.py` 里面自己实现了 PNG 解码/编码与面积平均缩放（见文件头注释）。
 
+## 六点十、当前这台机器（proot Ubuntu / Android 9）
+
+换机之后环境变了，探针踩到三个新坑。共同特征是**进程被 SIGKILL、连堆栈都看不到**，
+只有 `logcat` 里才有真相：
+
+```bash
+/system/bin/logcat -d | grep -A6 "FATAL EXCEPTION"
+```
+
+### 37. `app_process` 必须显式给 `ANDROID_DATA`
+
+症状：探针一声不响、退出码 134（SIGABRT），`stdout`/`stderr` 全空。
+
+根因：proot 这套 rootfs 里 **`/system` 挂进来了，`/data` 没有**。ART 找不到
+`/data/dalvik-cache` 就直接 abort；而且只有「不带参数」跑 `app_process` 才会打印
+`ANDROID_DATA environment variable unset`，带参数跑是静默的。
+
+所以 `run_probe.sh` 里必须写：
+
+```bash
+export ANDROID_ROOT=/system
+export ANDROID_DATA="$HOME/android-data"     # 任意可写目录
+mkdir -p "$ANDROID_DATA/dalvik-cache"
+```
+
+（顺带还能看到 `Cannot relocate image /system/framework/boot.art: Patching disabled`
+—— 无害，ART 会退回 imageless 模式继续跑。）
+
+### 38. Android 9 没有 `Typeface.init()`
+
+`Boot.context()` 原来无条件反射调 `Typeface.init()`，在这台 Android 9 上是
+`NoSuchMethodException`，然后未捕获异常 → SIGKILL 137。现在改成「有就调，没有就算了」；
+探针子类本来就用 `Typeface.createFromFile` 绕开默认字体，不依赖它。
+
+### 39. 要实例化 View 的探针在这台机器上跑不了（待解决）
+
+`PdfViewProbe` / `DocxRenderProbe` / `TxtViewProbe` / `EpubProbe` 都要 `new` 一个 View，
+而 `View.<init>` → `ViewConfiguration` → `IWindowManager.hasNavigationBar()` 拿到 null：
+
+```
+java.lang.NullPointerException: Attempt to invoke interface method
+'boolean android.view.IWindowManager.hasNavigationBar()' on a null object reference
+    at android.view.ViewConfiguration.<init>(ViewConfiguration.java:390)
+```
+
+原因是本进程跑在 `untrusted_app` 的 SELinux 上下文里（`logcat` 里的 `scontext`），
+拿不到 `window` 服务。**纯数据/纯解析的探针不受影响**：`PdfPageProbe`、`DocxProbe` 都正常。
+
+所以在这台机器上，视图层改动的自动回归暂时只能靠：装 App 真机看 + `classes.dex` 比对。
+要恢复图对比，得让进程拿到 `window` 服务（换有权限的运行方式），目前未做。
+
+## 六点十一、右侧快速滚动条（v2.3）
+
+实现在 `ZoomScrollView` 里（所以 PDF / docx / TXT / EPUB 一次全有），只有两处子类相关：
+`fastBarLabel()` 给气泡文字（`PdfPageView` 覆盖成页码），`setFastBarInset()` 给顶栏高度。
+
+拆成了两块**不依赖 View** 的东西，就是为了在这台机器上还能自动验证（View 探针跑不了，见坑 39）：
+
+| 文件 | 管什么 | 怎么验 |
+|---|---|---|
+| `FastScrollGeometry` | 滑块高度/位置、手指 y → 进度的纯算术 | `run_probe.sh ...FastScrollProbe`（16 项断言） |
+| `FastScrollPainter` | 轨道/滑块/气泡的绘制（只吃 Canvas + 几何） | `run_probe.sh ...FastScrollPaintProbe`（出 PNG 直接看） |
+
+### 40. 滑块要「中心跟手」，不是「顶部跟手」
+
+第一种写法是 `progress = (y - trackTop) / trackH`（滑块顶部对齐手指）。看起来对，实际拖到
+轨道末端时进度永远差一个滑块高度，**到不了 100%**；拖到顶端也一样到不了 0。
+
+正确做法是先扣掉滑块自身高度，让滑块中心跟手：
+
+```java
+progress = clamp01((y - trackTop - thumbH/2) / (trackH - thumbH));
+```
+
+`FastScrollProbe` 里「手指拖到轨道顶端 → 0 / 底端 → 1」和「进度→滑块→手指十等分往返」
+就是钉这条的。
+
+### 41. 顶栏会先吃掉右上角的触摸
+
+滚动条如果从 `y=8dp` 开始，进度 0 时滑块正好藏在顶栏（`topBar` 是 FrameLayout 里更靠上的
+兄弟，触摸先给它）底下 —— 用户看到一条轨道，但抓不到顶端那一截。
+
+所以轨道起点要按顶栏实际高度下移：`ReaderActivity` 在 `topBar.post{}` 里量完高度后，
+除了 `setTopInset` 还要 `setFastBarInset`。**顶栏高度是量出来的，不是写死的**，
+换主题/换字号时不用改代码。
+
+### 42. 触摸判定只在「右边缘 30dp + 内容可滚动」时接管
+
+`onTouchEvent` 里先判滚动条，其余原样交给 `ScaleGestureDetector` / `GestureDetector`。
+一旦进入拖动就**不再把事件喂给手势**，并且松手后也不补发 UP（手势那边没收到 DOWN，
+状态本来就干净）。这样斜着拖也不会一边跳页一边放大。30dp 是权衡：太窄不好抓，太宽会
+抢走正常的边缘滑动。
+
+### 43. 夜间气泡必须反相配色（只有出图才看得出来）
+
+第一版气泡是固定「深底白字」（`0xE6212224`）。日间很好看，但夜间模式背景是 `#15171A`，
+深色气泡等于糊在背景上，只剩一行白字飘着。
+
+现在按 `night` 反相：夜间 `0xFFE9EBEE` 底 + `0xFF15171A` 字。
+这个问题**纯读代码看不出来**，是 `FastScrollPaintProbe` 出了夜间图才发现的 ——
+所以改了绘制就重跑那个探针，别只靠想象力。
+
+## 六点十二、PDF 渲染队列与"拖完滚动条整本就废了"（v2.3.1）
+
+### 44. 单线程 FIFO + 每帧请求 = 积压
+
+渲染是**一条单线程队列**（`Executors.newSingleThreadExecutor()`），一页实测 286 ms
+（PDFium 213 + 夜间反色 46，见 `PdfRenderCostProbe`）。而 `onDraw` 每帧都会为当时可见的页
+投任务 —— 拖动滚动条时视口每帧都在换页，于是"滑过的每一页"都排进了队列。
+
+115 页的书从第 1 页拖到第 115 页，落点那页排在最后：**286 ms × 100 ≈ 29 秒**。
+用户看到的就是"拖完之后每一页都要等十几秒"（而且这期间继续滑还会继续变长）。
+
+教训：**任何"每帧投任务"的地方都要问一句「排到时这件事还值得做吗」**。
+现在的做法是 `RenderWindow.accepts(index, wantFrom, wantTo, AHEAD)`：
+`onDrawContent` 每帧把真正画到的页范围写进 `wantFrom/wantTo`（`volatile`），
+worker 排到时再判一次，过期就丢弃 —— 代价几微秒。
+
+### 45. 丢弃任务必须把 `rendering[]` 标志清掉
+
+`rendering[index] = true` 是防重复排队用的。跳过任务时如果只 `return` 不清标志，
+这一页就**再也不会被请求**，界面永远停在"渲染中"（和坑 21 里那种"永远渲染中"是同一类）。
+跳过路径走 `ui.post` 清标志，但不 `invalidate()`：它已经不在视口里，重绘没意义。
+
+### 46. 排查同类问题的顺序
+
+1. 先量单页成本：`run_probe.sh ...PdfRenderCostProbe <pdf> 1080 pages=0,30,60`
+   —— 是"单页本身贵"还是"积压"，从这里分叉；
+2. 积压就看队列：谁在投任务、投多快、排到时还值不值得做；
+3. 策略改完跑 `run_probe.sh ...RenderWindowProbe`（含"正常逐页阅读一页不少"的回归）。
+
+### 47. 构建前先看一眼 `源码快照`
+
+`build.sh` 会把源码先复制到 `$HOME` 再编译（工作区在 FUSE 上，路径含空格、且写入有可见性
+延迟）。**这个延迟会导致复制读到旧版本**：v2.3.1 收尾时就出现过一次 —— 改完代码重新构建，
+产物 md5 和改动前一样。
+
+所以 `build.sh` 现在会打印 `源码快照：<文件> <字节数> <md5>`。改完代码构建一次，
+把这几行和自己 `md5sum java/com/QingYue/viewer/<文件>` 对一下；不一致就再构建一次。
+（`run_probe.sh` 一直有类似的字节数打印，是同一个理由。）
+
+### 48. `run_probe.sh` 不能并发跑
+
+它固定用 `$HOME/build/probe` 当工作目录，每次都先 `rm -rf` 再复制。两个探针同时跑会互相踩，
+报错长这样 —— `cp: cannot create directory '/root/build/probe/src/java': File exists`，
+看着像源码问题，其实是并发冲突。多个探针就**串行**跑。
+
+## 六点十三、页面总览（v2.4.1）
+
+入口在 PDF 的「⋯ → 页面总览」。分成三块，两块**不依赖 View**，所以能自动验证：
+
+| 文件 | 管什么 | 怎么验 |
+|---|---|---|
+| `PageOverviewGeometry` | 列数、格子尺寸、滚动夹取、命中判定、可见范围 | `run_probe.sh ...PageOverviewProbe`（17 项断言） |
+| `PageOverviewPainter` | 标题栏 / 卡片 / 页码 / 当前页描边 | `run_probe.sh ...PageOverviewPaintProbe`（出 PNG，可带 `pdf=` 用真文档） |
+| `PageOverviewView` | 手势惯性、缩略图请求与缓存 | 只能真机 |
+
+### 49. 缩略图并不便宜，别想着「全量预生成」
+
+直觉是「115 页不过是缩略图，几秒就生成完」。实测（`PdfRenderCostProbe`，320 px 宽）：
+**147 ms 渲染 + 17 ms 反色 ≈ 164 ms/页**，因为瓶颈是 PDFium 解析扫描图，跟像素数关系不大。
+
+所以只能：**只渲染可见那几行 + 当前页优先 + 滑出窗口立即回收**（上限 20 张，约 10 MB），
+并且已经渲染过的页直接复用正文位图缩放，省一次解码。
+
+### 50. 面板打开时要暂停正文渲染
+
+缩略图和正文共用**同一条单线程 + 同一把 `PdfRenderer` 锁**（PdfRenderer 不是线程安全的）。
+不暂停的话，被盖住的正文还在为看不见的页排队，缩略图只能干等。
+`PdfPageView.setPaused(true)` 让 `requestRender` 直接返回；关面板时 `setPaused(false)` 并重绘，
+没渲染的页会在下一帧重新排队。
+
+### 51. 关闭面板后，在途的缩略图要作废
+
+关掉/换文档时 `generation++`，回调里一比对就丢掉结果（并 `recycle`）。
+不然用户关掉面板后后台还在为看不见的格子渲染，白白占着队列。
+
+## 六点十四、缩略图为什么必须用磁盘缓存（v2.4.2）
+
+### 52. 缩略图的耗时几乎全在 `openPage`，跟画多大无关
+
+一屏 15 张要三秒多，直觉会去怪分辨率或磁盘。实测都不是（`PdfThumbSpeedProbe` / `PdfRenderCostProbe`）：
+
+| 变量 | 结果 |
+|---|---|
+| 宽度 1080 → 320 → **32 px** | 213 → 147 → **201 ms**（几乎没有差别） |
+| 文件放 ext4 vs FUSE(`/sdcard`) | 3.37 s vs 3.44 s |
+| 3 个 PdfRenderer 实例并行 | **1.03×** |
+
+所以优化方向只有「**别重复解析同一页**」：磁盘缓存 + 后台预生成。
+（降分辨率换清晰度是亏的；多线程在 PDFium 全局锁面前没用。）
+
+### 53. 缓存要存「日间原图」，夜间效果在显示前再套
+
+同一份缩略图在日间/夜间/暗色下长得不一样。如果把套过效果的图存进缓存，
+用户一切换夜间，整份缓存就全废，还得重新解析 200 ms/页。
+当时 `ThumbStore` 只存原图，`PdfPageView.styleThumb()` 在交给界面前临时套（两者都已随 v2.5.0 删除）。
+
+注意：**从正文位图缩下来的那份已经是套过效果的**（正文缓存本身就是反色后的），
+不要再套第二次 —— 代码里用 `alreadyStyled` 标记区分这三条路径。
+
+### 54. 预生成必须一次只排一张
+
+预生成 25 张如果一口气全塞进 worker，就重演 v2.3.1 的积压（正文翻页被堵在后面）。
+现在 `nextPrefetchStep()` 做完一张、`ui.post` 里再排下一张，队列里最多一个预生成任务，
+正文渲染随时能插队。另外：面板打开时（`setPaused(true)`）直接停掉预生成。
+
+## 六点十五、首页改版（v2.5.0）与 2.4.2 的回退
+
+### 55. 2.4.2 的缓存方案已废弃，别照着再做一遍
+
+v2.4.2 给页面总览加了「磁盘缓存 + 后台预生成」，实测确实把 3.4 秒降到 0.06 秒，
+**但产品上被否掉了**：往手机里写缩略图文件、后台持续解析，和「极轻量」的定位冲突。
+回退时删掉了 `ThumbStore`、`PdfPageView` 的三级回退/预生成、`PageOverviewGeometry.cellWidthFor`。
+实测数据留在 CHANGELOG 的 2.4.2 条目里，以后真要再做可以参考，但别默认又加回来。
+
+**回退的验证方法**（很重要）：同一份源码连续构建两次，`classes.dex` 的 md5 必须相同
+（说明构建是确定性的）；再和上一个版本的 dex 比，一致才叫"回退干净"。
+只靠"看起来差不多"是不行的 —— `PdfPageView` 里那几处 `schedulePrefetch()` 很容易漏删。
+
+### 56. 首页的主题色走 attrs.xml，不要写死在布局里
+
+日间/夜间是两套 `style`（`AppTheme` / `AppTheme.Dark`），运行时 `setTheme` 切换。
+首页要用的颜色（页面底、卡片底、描边、图标按钮底）定义在 `res/values/attrs.xml`，
+两套主题各给一份，布局和 drawable 里用 `?attr/cardBg` 这种引用 ——
+这样只需要一份布局，夜间自动生效。**别在布局里写 `#FFFFFFFF`**，否则夜间就是一块白板。
+
+同理，列表里类型图标的"淡色底"是代码里算的（`tintOver()`：把类型色按 14% 混到卡片底色上），
+所以夜间它自然变暗，不用为夜间写第二套资源。
+
+### 57. 界面改动只能真机验证，先出设计稿
+
+这台机器上实例化 View 的探针跑不了（坑 39），首页/阅读页改完没法自动截图。
+所以流程是：先用 `tools/probe/UiMockProbe` 出 PNG 定稿 → 再改代码 → 用户真机确认。
+`UiMockProbe` 里的配色/尺寸要和 `res/` 里最终用的一致，否则设计稿和真机对不上。
+
+## 六点十六、删「适应整页」的教训 + 一次真实的手滑（v2.6.4）
+
+### 58. 两个"适应模式"就是负担，早该删
+
+「适应宽度」的基准宽度是屏宽，「适应整页」是按页高反算出来的窄宽度，两者差 3 倍多。
+于是同一个百分比对应两种大小：v2.6.2 试过切模式时归 100%，v2.6.3 试过统一显示口径，
+都没根治 —— 用户实测滑块上限在两种模式下分别是 400% 和 131%，仍然混乱。
+
+最后直接删掉「适应整页」：**页面宽度恒等于「屏宽 − 左右留白」，倍率只有一套含义（16%~400%）**。
+教训：当两个模式需要在"显示层"做换算才能自洽时，说明它们不该共存。
+
+### 59. 用脚本按索引切片删代码，会连带删掉相邻的公开方法
+
+这次用 `s[:start] + s[end:]` 删 `setFitMode` 到 `contentHeightZ1` 之间的一段，
+结果把夹在中间的 `setTopInset` / `setMemoryClass` / `openFile` / `close` /
+`jumpToPage` / `baseTypeface` 一起删了。编译期立刻报了一堆 `cannot find symbol`，才发现。
+
+规矩：**按索引切片前先把区间内容打印出来确认**；删完必须完整构建（不是只跑探针），
+并且 `grep` 一遍公开 API 的调用点。恢复时可以从 `dist/pdfviewer-src-vX.zip` 里的旧源码
+把方法体取回来（这次就是这么恢复的）。
+
+### 60. 缓存上限小于一屏 → 可见内容被反复删掉（v2.6.5）
+
+页面总览「上排一直空白」的根因：`MAX_THUMBS = 20`，而一屏有 20+ 个格子；
+淘汰又是 `removeAt(0)`（删页码最小的），正好删掉最上面一排。于是上排永远在
+"渲染好 → 被删 → 再请求"的循环里。
+
+两条通用规矩：
+
+1. **任何"按数量淘汰"的缓存，上限必须明显大于一屏可见数量**，否则会自我打断。
+2. **淘汰要按"离视口/焦点中心的距离"**，而不是按 key 大小 —— 后者在"页码当 key"的结构里
+   等价于"总是删最上面/最左边"，看起来就像某一块永远加载不出来。
+
+排查这类问题最快的办法：录屏抽帧（`VideoProbe` 每次抽一帧，见坑 40 附近），
+把每隔 2 秒的画面并排一看，规律就出来了（这次是"上排每帧都空、下排每帧都有"）。
+
+### 61. 缩略图也吃「作废」那一套（v2.6.6）
+
+总览的缩略图和正文渲染共用一条单线程队列。点缩略图跳页时，队列里还压着十几张缩略图，
+目标页的渲染排在后面 → "跳过去之后等半天"。和 v2.3.1 的渲染积压是同一类病。
+
+第二次踩同一个坑，说明这套模式应该当成默认写法：
+
+```java
+final int gen = someGen;              // 排队时记下代次
+worker.execute(() -> {
+    if (gen != someGen || !stillWanted()) {   // 开跑前先自检
+        notifySkipped();
+        return;
+    }
+    ...真正的活...
+});
+```
+
+要点：**跳过时也要回调一次**（哪怕回 null），否则上层的 loading 标记永远清不掉，
+那一格就再也不重试了（v2.4.1 踩过）。
+
+另外两个配套改动：渲染顺序按"屏幕上看得见的先来"排；后台页尺寸探测在总览打开时让路
+（它每页独占渲染锁 ~150 ms，是隐藏的抢锁大户）。
+
+## 六点十七、结构整理（v2.6.7）
+
+这版只搬代码，不改行为。抽出来的四个东西和理由：
+
+| 文件 | 原来在哪 | 为什么抽 |
+|---|---|---|
+| `ThemeColors` | MainActivity / ReaderActivity / ZoomScrollView 各一份 | 三份里两份踩过 ColorStateList 的坑（坑 56） |
+| `ThumbCache` | PageOverviewView | 淘汰规则出过 v2.6.5 的"上排空白"，抽出来才测得动 |
+| `ReaderMorePanel` | ReaderActivity | 面板的 View 构建占了 ~150 行，和菜单内容混在一起 |
+| `DocTypes` | ReaderActivity.onCreate 的分支 | 纯判定逻辑，埋在 UI 流程里没法验 |
+
+**有意没动的**：`ReaderActivity` 里的 docx 编辑流程（~225 行，坑 8 那一节列过）。
+它和 `startActivityForResult` 的保存链路 + 一串 AlertDialog 绑在一起，
+改错的表现是"编辑完存不下来"，而这台机器上 UI 一行都没法自动验证。
+要拆就单独一版做，并且先真机把"改文字 → 另存为 → 回读"走一遍。
+
+给以后再整理的顺序建议：先看有没有**纯函数**可以抽（能写探针），
+再抽**只碰 View 层级**的（编译期能抓到漏改），最后才碰带 Activity 回调的流程。
+
+## 六点十八、最低版本降到 Android 8.0（v2.8.0）
+
+### 67. 能降下来的前提：本来就没用 28+ API
+
+`api28_compat_check.sh` 早就只剩 6 条被 `SDK_INT >= R` 守护的调用；这次用 android-26 的 jar
+再编一遍整个工程，结果一模一样。做法：
+
+- 审计逻辑抽成 `tools/api_compat_check.sh <API>`，`api26` / `api28` 各是一个薄的包装脚本；
+- android-26 的 jar 放在 `$HOME/android-sdk/platforms/android-26/android.jar`
+  （`platform-26_r02.zip` 解出来的 `android-8.0.0/android.jar`）。
+
+**这个审计只查 `android.*`**：`java.*` 来自 JDK，编译期根本看不到版本差异。
+`java.time` / `stream` / `Optional` 那些要靠 `build.sh` 的 grep 守门 + 打完包扫 dex。
+v2.8.0 扫过：`java/time`、`java/util/stream`、`Optional`、`java/nio/file`、`Base64`、
+`LambdaMetafactory` 命中数全 0（lambda 已被 D8 脱糖成普通类）。
+
+### 68. 只有自适应图标 → 第三方工具显示机器人
+
+minSdk 26 起真机都走 `mipmap-anydpi-v26/ic_launcher.xml`，所以设备的桌面图标一直正常；
+但 MT 管理器这类工具**不认版本限定符**，找不到 `ic_launcher.png` 就退默认机器人
+（v2.7.0 那个"新包图标变机器人"就是这个原因，不是构建坏了）。
+
+现在 `tools/make_launcher_icon.py` 会同时生成旧式 PNG：
+`mipmap-{mdpi,hdpi,xhdpi}/ic_launcher.png`（48/72/96px，四角按 0.22 圆角切透明）。
+
+- **只做 3 档**：5 档加起来 57 KB，APK 会超过 300 KB；缺 144/192 时工具拿 96px 放大，够用。
+- 圆形旧图标不需要：minSdk 26 起 `<26` 的设备已经不存在，`roundIcon` 永远走 anydpi-v26。
+
+### 69. Android 8.0 真正的不确定性在 PDFium，不在 API
+
+8.0 的 PDFium 是 2017 版，比 9 更老。Java 层抛的异常有逐页 try/catch 兜底（坑 21），
+但 native 崩溃（SIGSEGV）拦不住 —— 这类问题只能真机撞。
+截至 v2.8.0 **没有 8.0 真机验证过**，只用编译审计 + API 26 的 dex 检查做了静态确认。
+用户报"8.0 上某份 PDF 闪退"时，先看 logcat 是 Java 异常还是 native crash，再决定要不要加降级。
+
+## 六点十九、编码检测：只读 64 KB 会切在字符中间（v2.8.1）
+
+### 70. `decode(ByteBuffer)` 校验截断的 buffer 会把 UTF-8 判成 GBK
+
+**症状**：EPUB 打开满屏怪字，《三日间的幸福》必现；TXT 也可能中招。
+
+**根因**：`TxtDocument.detectCharset()` 读前 64 KB 判断编码。64 KB 是按字节截的，
+边界正好落在 3 字节汉字中间时，`CharsetDecoder.decode(ByteBuffer)`（endOfInput=true）
+把"尾巴缺字节"当成非法 UTF-8 → 回退 GB18030 → 整本按 GBK 读 UTF-8 字节 → 乱码。
+样本文件第 65 536 字节恰好切开一个汉字，所以稳定复现。
+
+**修法**：用增量解码（endOfInput=false）——**末尾不完整放行，中间非法仍然拒**。
+判定逻辑抽到 `TxtEncoding.validUtf8Prefix()`，纯函数，探针能直接调。
+
+**为什么值得抽**：`TxtDocument` 的入口要建行索引、要 `Paint`，headless 跑不起来（坑 17/39），
+埋在里面的判定等于没法回归。抽出来以后 `EpubTextProbe` 用真实文件钉死：
+修复前严格校验误判、修复后通过、真 GBK 仍拒、半个汉字/emoji 放行、中间截断仍拒。
+
+### 71. 别用"读一小段严格解码"代替"检测整个前缀"
+
+这条和 70 是同一个教训的另一面：判断编码时**任何按字节截断都会切坏字符**，
+所以校验函数必须接受"末尾不完整"，否则文件长度、缓冲区大小一换就可能复发。
+真要严格校验，就解码到 `endOfInput=true` 并自己容忍最后一个字符。
+
 ## 七、改代码时的规矩
 
-1. 加了新 API 就跑 `bash tools/api28_compat_check.sh`：用 android-28 的 jar 编译，
-   只有被 `SDK_INT >= R` 守护的那几处报错才算通过。
+0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
+   「改了什么、验证了什么」交代清楚就结束，**不要问要不要推送安装、也不要自己去 adb 安装**。
+   用户明确要求时才代劳。
+
+1. 加了新 API 就跑 `bash tools/api26_compat_check.sh` 和 `bash tools/api28_compat_check.sh`：
+   用对应版本的 jar 编译整个工程，只有被 `SDK_INT >= R` 守护的那几处报错才算通过。
+   **26 是现在的最低线**，只跑 28 不够。
 2. 别在 `build.sh` 里引入 Gradle，也别删 JDK-only API 那道 grep 守门。
 3. **改 PDF 视图后跑 `PdfViewProbe` 并与基准图比对**：
    `bash tools/run_probe.sh ...PdfViewProbe <pdf> <输出前缀>`，和上次的图 `cmp` 一致就说明没改坏渲染。
    按页出图可用 `... <pdf> <前缀> 1080 1400 0 pages=0,20,372`。
+   ⚠️ 当前这台机器上 `PdfViewProbe` 跑不起来（见坑 39），先用「装 App 真机看 + dex 比对」代替。
    用户报「某个 PDF 打不开」时，先跑 `PdfPageProbe`（逐页报告 open 异常与页面尺寸），
    不要靠猜。
-4. **换图标**：改 `docs/icon-source.png` 后跑 `tools/make_launcher_icon.py` 再构建，
-   别手改 `res/mipmap-*/` 里的 PNG（那是生成物）。
-5. **改 TXT 排版/绘制后跑 `TxtViewProbe`**：
+4. **改 PPTX 解析后跑 `PptxProbe`**：`python3 tools/make_test_pptx.py docs` 后
+   `bash tools/run_probe.sh ...PptxProbe docs/test-slides.pptx /tmp/pptx`。
+5. **改 EPUB 解析后跑 `EpubProbe`**：`python3 tools/make_test_epub.py docs` 生成样本，
+   再 `bash tools/run_probe.sh ...EpubProbe docs/test-epub-long.epub /tmp/epub`，
+   看目录偏移是否随章节递增、跳章截图标题是否在顶部。
+6. **换图标**：改 `docs/icon-source.png` 后跑 `tools/make_launcher_icon.py` 再构建，
+   别手改 `res/mipmap-*/` 里的 PNG（那是生成物）。脚本会同时生成自适应前景和
+   旧式 `ic_launcher.png`（只做 3 档，原因见坑 68）。
+7. **改 TXT 排版/绘制后跑 `TxtViewProbe`**：
    `python3 tools/make_test_txt.py /tmp/txt` 生成样本，再
    `bash tools/run_probe.sh ...TxtViewProbe /tmp/txt/t-utf8.txt /tmp/out`。
    `t-utf8.txt` 与 `t-gbk.txt` 内容相同，两张图应**逐字节一致**（编码探测的回归）。
-4. **改 docx 写回后跑 `DocxEditProbe`**，再做一次独立交叉校验（Python 的 zipfile + minidom，
-   别用自己写的解析器自证）。
-5. UI 手势没法自动测：改 `ZoomScrollView` 或 Activity 里的交互，必须真机确认。
-6. 探针别加 mtime 缓存（见坑 4）。
+4. **改 EPUB 抽取 / 编码判定后跑 `EpubTextProbe`**：
+   `run_probe.sh ...EpubTextProbe <某本 epub> /tmp/epub.txt`（7 项断言）。
+   改 docx 取文字/复制后跑 `DocxTextProbe`：
+   `run_probe.sh ...DocxTextProbe docs/test-docx.docx`（13 项断言，全 PASS 才算过）。
+   docx 的编辑与写回在 v2.7.0 已删除，`DocxEditProbe` 跟着一起删了（要恢复先看坑 17）。
+8. **改右侧滚动条就跑这两个探针**：几何改了就 `bash tools/run_probe.sh ...FastScrollProbe`
+   （全 PASS 才算过），绘制改了就 `bash tools/run_probe.sh ...FastScrollPaintProbe /tmp/fastbar`
+   并打开 PNG 看一眼（夜间/日间都要看）。两者都不用真机；手感和触摸判定仍只能真机确认。
+9. **怀疑"某份 PDF 好慢"时先量，别猜**：
+   `run_probe.sh ...PdfRenderCostProbe <pdf> 1080 pages=0,30,60,90`
+   给出单页毫秒数；改渲染排队策略后跑 `run_probe.sh ...RenderWindowProbe`（含正常阅读的回归）。
+10. **改页面总览**：几何动过就跑 `run_probe.sh ...PageOverviewProbe`（17 项断言），
+    样式动过就跑 `run_probe.sh ...PageOverviewPaintProbe /tmp/ov` 看 PNG；
+    想用真文档看图加 `pdf=<路径>`（会渲染真实缩略图）。手势/拖动仍只能真机。
+11. **改缩略图缓存**：跑 `run_probe.sh ...ThumbCacheProbe`
+    （淘汰规则、一屏可见数、按距离淘汰）。磁盘缓存/预生成 v2.5.0 已废弃，别再照坑 52–54 加回来。
+12. UI 手势没法自动测：改 `ZoomScrollView` 或 Activity 里的交互，必须真机确认。
+13. 探针别加 mtime 缓存（见坑 4）。
+14. 探针不能并发跑（见坑 48）。
+15. **改首页/阅读页样式**：先改 `tools/probe/UiMockProbe` 出图看效果，再动 `res/layout`；
+    颜色走主题属性（坑 56）。改完只能真机确认。
+16. **改缩略图缓存策略**跑 `run_probe.sh ...ThumbCacheProbe`（淘汰规则有过真实 bug）；
+    改文档类型判定跑 `...DocTypesProbe`。取色一律用 `ThemeColors`，别再手写一份。
+17. **要旧版本源码，先直接问用户**：用户手里有各版本的源码备份（至少 **v2.6.7 的完整源码**）。
+    `dist/*.tar.lz4` 只是发布 APK 的压缩副本，**不是源码归档**；v2.6.x 在 `dist` 里也没有
+    源码 zip（`pdfviewer-src-*.zip` 只到 v1.8）。需要找回被删的代码时不要自己拆归档、
+    不要靠猜，开口要就行。
+    v2.7.0 删掉的编辑管线另存了一份 `dist/pdfviewer-docx-edit-removed-v2.6.7.zip`
+    （只有 `DocxEditSession` / `DocxWriter` / `DocxSaver` / `DocxEditProbe` 四个文件，不是整份工程）。
+18. **构建前先把版本号改好**：`build.sh` 会无条件覆盖 `dist/qingyue-v<当前版本>.apk`，
+    只改代码不改版本，就会把已发布的同名 APK 冲掉（v2.7.0 开发时真发生过一次，
+    后来从 `dist/qingyue-v2.6.7.tar.lz4` 里把那个 APK 恢复回来）。版本号两处一起改（见坑 66）。
+19. **版本号怎么加**（`a.b.c`）：
+
+    | 位 | 什么情况 | 例子 |
+    |---|---|---|
+    | 第一位 `a` | 较大的更新（重写/改定位/不兼容的变化） | 1.10 → **2.0** |
+    | 第二位 `b` | 增加小功能 | 2.7.0 → **2.8.0** |
+    | 第三位 `c` | 优化、修 bug，不加功能 | 2.6.6 → **2.6.7** |
+
+    每次递增 `versionCode` +1，并且和 `VERSION_NAME` 一起在 `build.sh` 与
+    `AndroidManifest.xml` **两处**同步（见坑 66）。删功能按"功能变化"算，走第二位。
 
 ## 八、还欠着的债
 
 | 项 | 说明 |
 |---|---|
-| `ReaderActivity` 仍偏大（~710 行） | 里面是三类东西：文档打开/解析、编辑会话管理、UI 弹窗。保存管线已经抽到 `DocxSaver`；**下一步该抽的是"编辑会话管理 + 弹窗"成 `DocxEditController`**，让 Activity 只做胶水。收尾版没做，因为 UI 逻辑无法自动验证，动它的风险大于收益。 |
+| `ReaderActivity` 1043 行 | v2.7.0 删掉 docx 编辑后已无"最难验证"的那块；剩下是各类文档的打开/解析、顶栏与 ⋯ 面板、页面总览开关。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
 | `PdfPageView` 的位图缓存仍在类内（约 150 行） | 可以抽成 `PageRasterCache`。没做是因为并发细节多，收益是"更短"而不是"更对"。 |
 | PDF 渲染宽度上限 2000px | 3 倍以上放大发虚。真正解法是分块渲染（只渲染可视区域的高分辨率切片）。 |
-| `DocxView` 730 行 | 段落排版、表格排版、绘制指令流都在一个类里；要拆可按这三块分。 |
+| `DocxView` 619 行 | 段落排版、表格排版、绘制指令流都在一个类里；要拆可按这三块分。 |
+| Android 8.0 真机验证 | v2.8.0 只做了 minSdk 26 + 编译审计 + 探针；8.0 的旧 PDFium 行为（尤其 native 崩溃）没验证过，见坑 69。 |
 | 功能上没做的 | 自动裁剪白边、页面总览缩略图、加密 PDF、PDF 文本选择/搜索。取舍理由见 [CHANGELOG](CHANGELOG.md) 的"有意没做"清单。 |
