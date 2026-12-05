@@ -1,71 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  首页（v2.5）：浅蓝底 + 白色卡片列表。
+  顶部只有「目录名 + 路径」和两个圆形图标按钮（打开文件 / 上一级），
+  其余一律交给列表本身，避免一行塞满系统按钮。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="?android:attr/colorBackground"
+    android:background="?attr/pageBg"
     android:orientation="vertical">
-
-    <TextView
-        android:id="@+id/title"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingTop="14dp"
-        android:paddingEnd="16dp"
-        android:text="@string/app_name"
-        android:textColor="?android:attr/textColorPrimary"
-        android:textSize="20sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/path"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:ellipsize="middle"
-        android:maxLines="2"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="4dp"
-        android:textColor="?android:attr/textColorSecondary"
-        android:textSize="12sp" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="4dp">
+        android:paddingStart="22dp"
+        android:paddingTop="20dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="6dp">
 
-        <Button
-            android:id="@+id/btnOpen"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:text="@string/open_file"
-            android:textAllCaps="false"
-            android:textSize="14sp" />
+            android:layout_weight="1"
+            android:orientation="vertical">
 
-        <Button
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textSize="25sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/path"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="middle"
+                android:maxLines="1"
+                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <ImageButton
             android:id="@+id/btnUp"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:text="@string/up"
-            android:textAllCaps="false"
-            android:textSize="14sp" />
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/home_icon_btn_bg"
+            android:contentDescription="@string/up"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_up"
+            android:tint="?android:attr/colorAccent" />
 
-        <Button
-            android:id="@+id/btnGrant"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:minWidth="0dp"
-            android:text="@string/grant"
-            android:textAllCaps="false"
-            android:textSize="14sp"
-            android:visibility="gone" />
+        <ImageButton
+            android:id="@+id/btnOpen"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="10dp"
+            android:background="@drawable/home_icon_btn_bg"
+            android:contentDescription="@string/open_file"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_plus"
+            android:tint="?android:attr/colorAccent" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/btnGrant"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:minWidth="0dp"
+        android:text="@string/grant"
+        android:textAllCaps="false"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -76,30 +91,62 @@
             android:id="@+id/list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:divider="?android:attr/listDivider"
-            android:dividerHeight="1px"
+            android:clipToPadding="false"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
             android:scrollbarStyle="outsideOverlay" />
 
-        <TextView
-            android:id="@+id/empty"
+        <LinearLayout
+            android:id="@+id/emptyGroup"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:gravity="center"
+            android:orientation="vertical"
             android:padding="32dp"
-            android:text="@string/empty_dir"
-            android:textColor="?android:attr/textColorSecondary"
-            android:textSize="15sp"
-            android:visibility="gone" />
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:alpha="0.35"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_folder"
+                android:tint="?android:attr/textColorSecondary" />
+
+            <TextView
+                android:id="@+id/empty"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:gravity="center"
+                android:text="@string/empty_dir"
+                android:textColor="?android:attr/textColorSecondary"
+                android:textSize="14sp" />
+        </LinearLayout>
     </FrameLayout>
+
+    <TextView
+        android:id="@+id/count"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="22dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="22dp"
+        android:textColor="?android:attr/textColorSecondary"
+        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/hint"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="16dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="10dp"
+        android:paddingStart="22dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="14dp"
         android:textColor="?android:attr/textColorSecondary"
         android:textSize="11sp"
         android:visibility="gone" />
