@@ -1,16 +1,11 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.graphics.Paint;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CodingErrorAction;
 
 /**
  * TXT 文档：分块读取 + 按宽度自动换行，只为「行」建索引，不把全文留在内存里。
@@ -111,31 +106,19 @@ final class TxtDocument {
             dataStart = 2;
             return;
         }
-        // 无 BOM：先严格按 UTF-8 试解码，失败就当 GB18030（兼容 GBK/GB2312）
-        CharsetDecoder dec = Charset.forName("UTF-8").newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT);
-        try {
-            dec.decode(ByteBuffer.wrap(head));
+        // 无 BOM：先按 UTF-8 试解码，不合法就当 GB18030（兼容 GBK/GB2312）。
+        // ⚠️ head 是按字节截断的 64 KB，末尾很可能正好切在一个多字节字符中间。
+        // 这时必须用 endOfInput=false（"前半段合法、尾巴不完整"算通过），
+        // 否则会把合法 UTF-8 误判成 GB18030 —— 整本书变成乱码（v2.8.1 修）。
+        if (TxtEncoding.validUtf8Prefix(head, 0, head.length)) {
             charset = Charset.forName("UTF-8");
-        } catch (CharacterCodingException e) {
+        } else if (TxtEncoding.looksLikeUtf16(head, 0, head.length)) {
             // 含大量 0 字节、且长度是偶数 → 多半是没有 BOM 的 UTF-16
-            if (looksLikeUtf16(head)) {
-                charset = Charset.forName("UTF-16LE");
-                utf16 = true;
-            } else {
-                charset = Charset.forName("GB18030");
-            }
+            charset = Charset.forName("UTF-16LE");
+            utf16 = true;
+        } else {
+            charset = Charset.forName("GB18030");
         }
-    }
-
-    private static boolean looksLikeUtf16(byte[] b) {
-        if (b.length < 16) return false;
-        int zeros = 0;
-        for (int i = 1; i < b.length; i += 2) {
-            if (b[i] == 0) zeros++;
-        }
-        return zeros > b.length / 4;
     }
 
     /**
@@ -332,12 +315,28 @@ final class TxtDocument {
             if (fit > end - p) fit = end - p;
 
             int cut = p + fit;
-            // 不要在英文单词中间断行：往回退到最近的空白
+            // 不要在英文单词中间断行：往回退到最近的空白。
+            // 注意：退不到空白时必须保持原 cut —— 这里曾经因为把「扫到的最小位置」
+            // 当成断点，导致没有空格的整段中文每行只出一个字。
             if (cut < end && isWordChar(text.charAt(cut - 1)) && isWordChar(text.charAt(cut))) {
-                int back = cut - 1;
+                int wordStart = cut - 1;
+                while (wordStart > p && isWordChar(text.charAt(wordStart - 1))) wordStart--;
+                int back = wordStart - 1;
                 int min = Math.max(p + 1, cut - 200);
-                while (back > min && text.charAt(back) != ' ' && text.charAt(back) != '\t') back--;
-                if (back > p && back < cut) cut = back;
+                boolean foundSpace = false;
+                while (back >= min) {
+                    char c = text.charAt(back);
+                    if (c == ' ' || c == '\t') {
+                        foundSpace = true;
+                        break;
+                    }
+                    back--;
+                }
+                if (foundSpace && back > p) {
+                    cut = back;                 // 退到单词之间
+                } else if (wordStart > p) {
+                    cut = wordStart;            // 整个单词挪到下一行
+                }
             }
             // 中文标点不落行首：能塞进去就塞进上一行
             if (cut < end && isNoLineStart(text.charAt(cut))) {
@@ -409,6 +408,24 @@ final class TxtDocument {
             need -= take;
         }
         return sb.toString();
+    }
+
+    /** 字符偏移所在的行号（没有的取最近的前一行）。 */
+    int lineAtChar(int charOffset) {
+        if (lineCount == 0) return 0;
+        int lo = 0;
+        int hi = lineCount - 1;
+        int best = 0;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (lineStart[mid] <= charOffset) {
+                best = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return best;
     }
 
     /** 字符偏移落在哪一块（二分；块按字符偏移单调递增）。 */

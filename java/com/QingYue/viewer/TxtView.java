@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.content.Context;
 import android.graphics.Canvas;
@@ -84,6 +84,14 @@ public class TxtView extends ZoomScrollView {
 
     public float fontSizeSp() {
         return fontSp;
+    }
+
+    /** 跳到某个字符偏移所在的行（EPUB 目录跳章用）。 */
+    public void jumpToCharOffset(int charOffset) {
+        if (!ready || doc == null) return;
+        int line = doc.lineAtChar(Math.max(0, charOffset));
+        float contentY = topPadBase + topInset + line * lineHeight;
+        scrollToY(contentY * zoom);
     }
 
     /** 排版是否已完成（探针与测试用）。 */
@@ -224,7 +232,7 @@ public class TxtView extends ZoomScrollView {
 
     @Override
     protected int backgroundColor() {
-        return night ? 0xFF121212 : 0xFFFFFFFF;
+        return themeColor(R.attr.pageBg, night ? 0xFF0F1216 : 0xFFF2F6FC);
     }
 
     @Override
@@ -256,7 +264,7 @@ public class TxtView extends ZoomScrollView {
 
         float baselineOffset = -textPaint.ascent();
         for (int i = first; i <= last; i++) {
-            String line = doc.lineText(i);
+            String line = TextCompat.sanitize(doc.lineText(i));
             if (line.isEmpty()) continue;
             canvas.drawText(line, pad, top + i * lineHeight + baselineOffset, textPaint);
         }
