@@ -1,10 +1,11 @@
-package com.sslongxxpdf.viewer;
+package com.QingYue.viewer;
 
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -42,8 +43,8 @@ public class PdfPageView extends ZoomScrollView {
     }
 
     /** 适应方式 */
+    /** v2.6.4 起只有「适应宽度」一种排版：页面宽度恒等于「屏宽 - 左右留白」。 */
     public static final int FIT_WIDTH = 0;
-    public static final int FIT_PAGE = 1;
 
     /** 夜间模式：日间 / 智能反色 / 暗色（不反色，只压暗） */
     public static final int NIGHT_OFF = 0;
@@ -79,7 +80,19 @@ public class PdfPageView extends ZoomScrollView {
     private boolean ready;
     private String errorMessage;
     private PdfListener pdfListener;
-    private boolean closed;
+    private volatile boolean closed;
+    /** 总览面板打开时暂停正文渲染（省得为看不见的页排队）。 */
+    private volatile boolean paused;
+
+    // ---- 缩略图任务的作废机制（v2.6.6）
+    // 缩略图和正文共用一条单线程队列：从总览点页跳过去时，队列里还压着十几个缩略图任务，
+    // 目标页的渲染会排在它们后面（v2.3.1 修进度条时踩过同一类问题）。
+    // 这里用"代次 + 关心窗口"让那些任务在开跑前就知道自己没用了，几微秒就跳过。
+    private volatile int thumbGen;
+    private volatile int thumbFrom = -1;
+    private volatile int thumbTo = -1;
+    /** 页尺寸后台探测的代次：换文档 / 关闭时 +1，旧探测线程看到就退出。 */
+    private volatile int probeGen;
 
     // ---------- 排版（zoom=1 坐标） ----------
     private int pad;
@@ -98,12 +111,16 @@ public class PdfPageView extends ZoomScrollView {
     private boolean[] rendering;
     private long cacheBytes;
     private long cacheBudget = CACHE_BUDGET_BYTES;
-    private int renderStep = 4;      // 4 == 1.0f
+    private volatile int renderStep = 4;      // 4 == 1.0f（worker 线程要读，见 RenderWindow）
 
     // ---------- 模式 ----------
     private int nightMode = NIGHT_OFF;
-    private int fitMode = FIT_WIDTH;
     private int currentPage = -1;
+
+    // v2.3.1：当前视口覆盖的页范围（UI 线程写、worker 线程读）。
+    // 渲染任务排到时用它判断「这一页是不是早就被滑过去了」，被滑过去就直接丢弃。
+    private volatile int wantFrom = -1;
+    private volatile int wantTo = -1;
 
     private final Paint pagePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint pageBgPaint = new Paint();
@@ -112,6 +129,7 @@ public class PdfPageView extends ZoomScrollView {
     private final Paint dimPaint = new Paint();
     private final Rect srcRect = new Rect();
     private final RectF dstRect = new RectF();
+    private final Path cardClip = new Path();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -135,7 +153,7 @@ public class PdfPageView extends ZoomScrollView {
         borderPaint.setColor(0x33000000);
         textPaint.setTextSize(14 * d);
         textPaint.setTextAlign(Paint.Align.CENTER);
-        pageBgPaint.setColor(0xFFFFFFFF);
+        pageBgPaint.setColor(themeColor(R.attr.cardBg, 0xFFFFFFFF));
         dimPaint.setColor(0x66000000);
     }
 
@@ -157,8 +175,139 @@ public class PdfPageView extends ZoomScrollView {
         return nightMode;
     }
 
-    public int fitModeValue() {
-        return fitMode;
+    /**
+     * 整本统一用的页面「高/宽」。
+     *
+     * 页面总览的网格要求所有格子一样大才整齐，所以不逐页取各自的 aspect，
+     * 用首页的比例（整本通常是同一版式）。
+     */
+    public float pageAspect() {
+        if (aspect == null || aspect.length == 0) return 841f / 595f;
+        float a = aspect[0];
+        return a > 0.05f ? a : 841f / 595f;
+    }
+
+    /**
+     * 作废队列里所有还没开跑的缩略图任务。
+     *
+     * 总览关闭（尤其"点了某一页跳过去"）时必须调一次，否则正文渲染要等十几张缩略图跑完，
+     * 表现就是"跳过去之后那一页等半天才出来"。
+     */
+    public void cancelThumbnails() {
+        thumbGen++;
+        thumbFrom = -1;
+        thumbTo = -1;
+    }
+
+    /** 告诉正文：现在只关心这几页的缩略图，超出范围的任务排到就跳过。 */
+    public void setThumbWindow(int from, int to) {
+        thumbFrom = from;
+        thumbTo = to;
+    }
+
+    /** 缩略图回调（主线程）。bmp 为 null 表示这一页取不出来。 */
+    public interface ThumbListener {
+        void onThumbnail(int index, Bitmap bmp);
+    }
+
+    /**
+     * 生成第 index 页的缩略图（宽 targetW）。
+     *
+     * 走和正文渲染同一条单线程 + 同一把 {@link #lock}，因为 PdfRenderer 不是线程安全的；
+     * 好处是缩略图和正文不会同时压 PDFium。已经渲染过的页直接从现有位图缩一张，
+     * 省掉一次解码（扫过的页再打开总览是瞬时的）。
+     */
+    public void requestThumbnail(final int index, final int targetW, final ThumbListener cb) {
+        if (cb == null) return;
+        if (!ready || index < 0 || index >= pageCount || targetW < 16) {
+            cb.onThumbnail(index, null);
+            return;
+        }
+        final int genAtRequest = thumbGen;
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                if (genAtRequest != thumbGen || !thumbStillWanted(index)) {
+                    // 面板已关 / 已经滑走了：立刻放弃，把队列让给正文渲染。
+                    // 回一个 null，面板那边会清掉 loading 标记（关掉了也无所谓）。
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            cb.onThumbnail(index, null);
+                        }
+                    });
+                    return;
+                }
+                Bitmap out = null;
+                try {
+                    Bitmap cached = bitmaps != null ? bitmaps[index] : null;
+                    if (cached != null && !cached.isRecycled()) {
+                        int w = Math.min(targetW, cached.getWidth());
+                        int h = Math.max(1, Math.round((float) w * cached.getHeight() / cached.getWidth()));
+                        out = Bitmap.createScaledBitmap(cached, w, h, true);
+                    } else {
+                        synchronized (lock) {
+                            if (renderer != null && !closed) {
+                                PdfRenderer.Page p = renderer.openPage(index);
+                                try {
+                                    int pw = Math.max(1, p.getWidth());
+                                    int ph = Math.max(1, p.getHeight());
+                                    int h = Math.max(1, Math.round((float) targetW * ph / pw));
+                                    out = Bitmap.createBitmap(targetW, h, Bitmap.Config.ARGB_8888);
+                                    out.eraseColor(Color.WHITE);
+                                    p.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                                } finally {
+                                    try {
+                                        p.close();
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                                if (nightMode == NIGHT_INVERT) {
+                                    NightFilter.smartInvert(out);
+                                } else if (nightMode == NIGHT_DIM) {
+                                    // 暗色档不反色，正文那边是叠一层蒙版；缩略图也压暗，观感才一致
+                                    Canvas dimCanvas = new Canvas(out);
+                                    Paint dimPaint = new Paint();
+                                    dimPaint.setColor(0x66000000);
+                                    dimCanvas.drawRect(0, 0, out.getWidth(), out.getHeight(), dimPaint);
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    if (out != null) {
+                        try {
+                            out.recycle();
+                        } catch (Throwable ignored) {
+                        }
+                        out = null;
+                    }
+                }
+                final Bitmap result = out;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        cb.onThumbnail(index, result);
+                    }
+                });
+            }
+        });
+    }
+
+    /** 排到这一页时，总览还关不关心它（没设窗口 = 不限制）。 */
+    private boolean thumbStillWanted(int index) {
+        int from = thumbFrom;
+        int to = thumbTo;
+        if (from < 0 || to < from) return true;
+        return index >= from && index <= to;
+    }
+
+    /**
+     * 暂停正文渲染：总览面板盖在最上面时用，免得后台还在为看不见的页排队。
+     */
+    public void setPaused(boolean p) {
+        paused = p;
+        if (!p) invalidate();
     }
 
     /**
@@ -181,17 +330,7 @@ public class PdfPageView extends ZoomScrollView {
         setNightMode(n ? NIGHT_INVERT : NIGHT_OFF);
     }
 
-    /** 适应宽度 / 适应整页。 */
-    public void setFitMode(int mode) {
-        if (mode == fitMode) return;
-        fitMode = mode;
-        computeLayout();
-        releaseAllBitmaps();
-        scrollToY(scrollY);
-        updateCurrentPage();
-    }
-
-    /** 顶栏高度：内容从顶栏下方开始，首页顶部不再被遮住。 */
+    /** 顶栏高度：让首页顶部不被悬浮胶囊遮住。 */
     public void setTopInset(int px) {
         if (px == topInset) return;
         topInset = px;
@@ -200,7 +339,7 @@ public class PdfPageView extends ZoomScrollView {
         scrollToY(scrollY);
     }
 
-    /** 按设备堆内存自适配位图预算（低配老机型自动降级，降低 OOM 风险）。 */
+    /** 位图内存预算：按系统给的单进程堆取一半，夹在 16–96 MB（低配机自动降级）。 */
     public void setMemoryClass(int mb) {
         cacheBudget = Math.max(16L, Math.min(96L, mb / 2L)) * 1024 * 1024;
         trimCache(Math.max(0, currentPage));
@@ -248,12 +387,6 @@ public class PdfPageView extends ZoomScrollView {
         worker.shutdown();
     }
 
-    @Override
-    protected void onDetachedFromWindow() {
-        super.onDetachedFromWindow();
-        close();
-    }
-
     /** 跳到第 page0 页（0 起）。 */
     public void jumpToPage(int page0) {
         if (!ready || pageTopZ1 == null) return;
@@ -274,8 +407,6 @@ public class PdfPageView extends ZoomScrollView {
         return Typeface.DEFAULT;
     }
 
-    // ------------------------------------------------------------ 基类钩子
-
     @Override
     protected float contentHeightZ1() {
         return contentZ1;
@@ -291,15 +422,34 @@ public class PdfPageView extends ZoomScrollView {
         return ready;
     }
 
+    /**
+     * 右侧滚动条气泡里显示「当前页 / 总页数」。
+     *
+     * 用 pageAt(viewH * 0.35f) 而不是 currentPage 字段，是因为拖动的过程中
+     * onScrollChanged → updateCurrentPage 会刷新字段，两者本来一致；这里直接按
+     * 当前位置算，拖动时不会出现"气泡比画面慢一帧"的错位。
+     */
+    @Override
+    protected String fastBarLabel(float progress) {
+        if (!ready || pageTopZ1 == null || pageCount <= 0) return null;
+        return (pageAt(viewH * 0.35f) + 1) + " / " + pageCount;
+    }
+
     @Override
     protected int backgroundColor() {
-        return night ? 0xFF1A1A1A : 0xFFE4E4E4;
+        return themeColor(R.attr.pageBg, night ? 0xFF0F1216 : 0xFFF2F6FC);
     }
 
     @Override
     protected void onNightChanged() {
         // 基类的 setNight 会走这里；PDF 的三档模式由 setNightMode 处理，这里只兜底。
         releaseAllBitmaps();
+    }
+
+    @Override
+    protected void onScrollChanged() {
+        // 页码跟着滚动位置走（惯性/拖动都经过这里）
+        updateCurrentPage();
     }
 
     @Override
@@ -322,6 +472,7 @@ public class PdfPageView extends ZoomScrollView {
     // ------------------------------------------------------------ 打开文档
 
     private void resetDocument() {
+        probeGen++;
         recycleBitmaps();
         ready = false;
         errorMessage = null;
@@ -335,6 +486,8 @@ public class PdfPageView extends ZoomScrollView {
         rendering = null;
         cacheBytes = 0;
         currentPage = -1;
+        wantFrom = -1;
+        wantTo = -1;
         scrollX = 0;
         scrollY = 0;
         zoom = 1f;
@@ -371,48 +524,45 @@ public class PdfPageView extends ZoomScrollView {
                         postError(text(R.string.pdf_empty));
                         return;
                     }
-                    // 逐页取尺寸：排版需要每页的宽高比。
-                    //
-                    // 这里必须**逐页容错**：有些 PDF 的页树引用了文件里已经不存在的页对象
-                    // （下载/转存/“压缩”过的文件常见），新系统上 openPage 返回 0x0 的占位页，
-                    // 旧系统（如 Android 9 的 PDFium）直接抛 "cannot load page"。
-                    // 以前这里一抛就让整份文档 postError —— 一页坏了，全书打不开。
-                    float[] asp = new float[n];
+
+                    // 启动时只探测前几页，拿一个可用的页宽高比当整本默认值。
+                    // 旧实现把每一页都 openPage 一遍：500 MB / 几千页的 PDF 光这一步就要好几秒，
+                    // Android 9 上的旧 PDFium 更慢（FPDF_LoadPage 还会解析页面内容）。
+                    float refAspect = 842f / 595f;      // A4 兜底
                     boolean[] broken = new boolean[n];
                     boolean[] missing = new boolean[n];
-                    int usable = 0;
-                    float fallbackAspect = 842f / 595f;   // A4，找不到任何有效页时用
-                    for (int i = 0; i < n; i++) {
+                    int refPage = -1;
+                    int probeFirst = Math.min(n, 32);
+                    for (int i = 0; i < probeFirst && refPage < 0; i++) {
                         PdfRenderer.Page p = null;
                         try {
                             p = r.openPage(i);
                             int w = p.getWidth();
                             int h = p.getHeight();
-                            if (w <= 0 || h <= 0) {
-                                throw new IllegalStateException("page size " + w + "x" + h);
+                            if (w > 0 && h > 0) {
+                                refAspect = (float) h / (float) w;
+                                refPage = i;
+                            } else {
+                                broken[i] = true;
+                                missing[i] = true;
                             }
-                            asp[i] = (float) h / (float) w;
-                            fallbackAspect = asp[i];
-                            usable++;
                         } catch (Throwable t) {
                             broken[i] = true;
                             missing[i] = true;
-                            asp[i] = fallbackAspect;
                         } finally {
-                            if (p != null) {
-                                try {
-                                    p.close();
-                                } catch (Throwable ignored) {
-                                }
-                            }
+                            closePage(p);
                         }
                     }
-                    if (usable == 0) {
+                    if (refPage < 0) {
                         r.close();
-                        // 文档能解析，但一页都取不出来：给个准确的说法，别说"没有页面"
+                        // 文档能解析，但前面的页全都取不出来
                         postError(text(R.string.pdf_no_usable_page));
                         return;
                     }
+
+                    float[] asp = new float[n];
+                    for (int i = 0; i < n; i++) asp[i] = refAspect;
+
                     final PdfRenderer opened = r;
                     final float[] aspFinal = asp;
                     final boolean[] brokenFinal = broken;
@@ -429,6 +579,7 @@ public class PdfPageView extends ZoomScrollView {
                         for (int i = 0; i < n; i++) bitmapStep[i] = -1;
                         ready = true;
                     }
+                    final int gen = probeGen;
                     ui.post(new Runnable() {
                         @Override
                         public void run() {
@@ -438,6 +589,8 @@ public class PdfPageView extends ZoomScrollView {
                             invalidate();
                         }
                     });
+                    // 其余页的真实尺寸在后台分块补齐（用户开始滚动就停，避免重排跳动）
+                    probePageSizes(opened, n, aspFinal, brokenFinal, missingFinal, gen);
                 } catch (SecurityException se) {
                     postError(text(R.string.pdf_encrypted));
                 } catch (Throwable t) {
@@ -453,6 +606,117 @@ public class PdfPageView extends ZoomScrollView {
                 }
             }
         });
+    }
+
+    /**
+     * 后台分块探测每页真实宽高比（每 24 页提交一次）。
+     *
+     * 只有在用户还没滚动（scrollY 约等于 0）时才允许重排：一旦滚动到别处，
+     * 重排会让当前阅读位置突然跳走，宁可保留"整本按首页尺寸"的近似。
+     * 坏页（页对象缺失）不参与重排，只标记出来走占位。
+     */
+    private void probePageSizes(final PdfRenderer r, final int n, final float[] asp,
+                                final boolean[] broken, final boolean[] missing, final int gen) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(400);          // 先把首页让给用户，别抢 CPU
+                } catch (InterruptedException e) {
+                    return;
+                }
+                final int chunk = 24;
+                for (int base = 0; base < n; base += chunk) {
+                    if (gen != probeGen || closed) return;
+                    final int from = base;
+                    final int to = Math.min(n, base + chunk);
+                    final float[] chunkAsp = new float[to - from];
+                    final boolean[] chunkBad = new boolean[to - from];
+                    for (int i = from; i < to; i++) {
+                        // 总览打开时让路（v2.6.6）：缩略图也要用这把锁，探测一直占着就是干等
+                        if (gen != probeGen || closed || paused) return;
+                        PdfRenderer.Page p = null;
+                        try {
+                            synchronized (lock) {
+                                if (renderer != r) return;
+                                p = r.openPage(i);
+                                int w = p.getWidth();
+                                int h = p.getHeight();
+                                if (w > 0 && h > 0) chunkAsp[i - from] = (float) h / (float) w;
+                                else chunkBad[i - from] = true;
+                            }
+                        } catch (Throwable e) {
+                            chunkBad[i - from] = true;
+                        } finally {
+                            closePage(p);
+                        }
+                        try {
+                            // 每页之间让一下：探测是后台活，不该把渲染锁占满
+                            Thread.sleep(20);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (gen != probeGen || closed || !ready) return;
+                            if (scrollY > 1f) {
+                                probeGen++;         // 用户已经在读别的位置，放弃重排
+                                return;
+                            }
+                            boolean relayout = false;
+                            synchronized (lock) {
+                                for (int k = 0; k < chunkAsp.length; k++) {
+                                    int i = from + k;
+                                    if (i >= pageCount) break;
+                                    if (chunkBad[k]) {
+                                        if (pageBroken != null) pageBroken[i] = true;
+                                        if (pageMissing != null) pageMissing[i] = true;
+                                    } else if (chunkAsp[k] > 0 && aspect != null) {
+                                        // 绝大多数 PDF 每页尺寸一致，差得很小就不重排，省得反复重绘
+                                        if (Math.abs(chunkAsp[k] - aspect[i]) > 0.002f) {
+                                            aspect[i] = chunkAsp[k];
+                                            relayout = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if (relayout) {
+                                computeLayout();
+                                invalidate();
+                            }
+                        }
+                    });
+                }
+            }
+        }, "pdf-page-probe");
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    /** 探针用：打开/关闭一页，用于测"逐页探测"的代价。 */
+    public void openPageAndCloseForTiming(int index) {
+        synchronized (lock) {
+            if (renderer == null) return;
+            PdfRenderer.Page p = null;
+            try {
+                p = renderer.openPage(index);
+                p.getWidth();
+            } catch (Throwable ignored) {
+            } finally {
+                closePage(p);
+            }
+        }
+    }
+
+    private static void closePage(PdfRenderer.Page p) {
+        if (p != null) {
+            try {
+                p.close();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void postError(final String msg) {
@@ -471,14 +735,8 @@ public class PdfPageView extends ZoomScrollView {
 
     private void computeLayout() {
         if (viewW <= 0) return;
-        float avail = Math.max(1f, viewW - 2 * pad);
-        if (fitMode == FIT_PAGE && ready && aspect != null && aspect.length > 0) {
-            // 适应整页：按首页高宽比把整页塞进视口高度（各页保持同一宽度）
-            float byHeight = (viewH - topPad - botPad) / Math.max(0.1f, aspect[0]);
-            baseWidth = Math.max(1f, Math.min(avail, byHeight));
-        } else {
-            baseWidth = avail;
-        }
+        // 只有「适应宽度」：页面宽度就是可用宽度
+        baseWidth = Math.max(1f, viewW - 2 * pad);
         if (!ready || aspect == null) {
             contentZ1 = viewH;
             return;
@@ -517,23 +775,34 @@ public class PdfPageView extends ZoomScrollView {
 
         int first = firstVisiblePage();
         if (first < 0) return;
+        // 先记下「这一帧真正要画哪些页」：worker 线程排到旧任务时据此判断还要不要渲染。
+        // 拖动滚动条时视口每帧都在跳，这一步就是 v2.3.1 修积压的依据。
+        wantFrom = first;
+        wantTo = first;
         for (int i = first; i < pageCount; i++) {
             float topZ1 = pageTopZ1[i];
             float hZ1 = baseWidth * aspect[i];
             float screenTop = topZ1 * zoom - scrollY;
             if (screenTop > viewH) break;
             if (screenTop + hZ1 * zoom < 0) continue;
+            wantTo = i;
             drawPage(canvas, i, pad, topZ1, baseWidth, hZ1);
         }
     }
 
     /** 以 zoom=1 坐标绘制一页（画布已被基类平移与缩放）。 */
+    /** 页面圆角（v2.6：让每一页像一张纸，而不是贴满屏幕的方块）。 */
+    private float cardRadius() {
+        return 14f * getResources().getDisplayMetrics().density;
+    }
+
     private void drawPage(Canvas canvas, int index, float left, float top, float w, float h) {
         dstRect.set(left, top, left + w, top + h);
+        float r = cardRadius();
         if (isBroken(index)) {
             // 这一页在文件里没有可用的页对象，或者渲染失败过：画占位，不再反复重试
-            canvas.drawRect(dstRect, pageBgPaint);
-            canvas.drawRect(dstRect, borderPaint);
+            canvas.drawRoundRect(dstRect, r, r, pageBgPaint);
+            canvas.drawRoundRect(dstRect, r, r, borderPaint);
             prepareTextPaint(night ? 0xFF9E9E9E : 0xFF888888);
             canvas.drawText(text(isMissing(index)
                             ? R.string.pdf_page_missing : R.string.pdf_page_failed,
@@ -544,14 +813,20 @@ public class PdfPageView extends ZoomScrollView {
         Bitmap bmp = bitmaps != null ? bitmaps[index] : null;
         if (bmp != null && bitmapStep[index] == renderStep && !bmp.isRecycled()) {
             srcRect.set(0, 0, bmp.getWidth(), bmp.getHeight());
+            // 位图本身是方角，裁成圆角再画
+            cardClip.reset();
+            cardClip.addRoundRect(dstRect, r, r, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(cardClip);
             canvas.drawBitmap(bmp, srcRect, dstRect, pagePaint);
             if (nightMode == NIGHT_DIM) {
                 // 暗色模式：不反色（照片、图表保持本色），只把整体压暗
                 canvas.drawRect(dstRect, dimPaint);
             }
+            canvas.restore();
         } else {
-            canvas.drawRect(dstRect, pageBgPaint);
-            canvas.drawRect(dstRect, borderPaint);
+            canvas.drawRoundRect(dstRect, r, r, pageBgPaint);
+            canvas.drawRoundRect(dstRect, r, r, borderPaint);
             prepareTextPaint(night ? 0xFF9E9E9E : 0xFF888888);
             canvas.drawText(text(R.string.rendering, index + 1),
                     left + w / 2f, top + h / 2f, textPaint);
@@ -626,6 +901,7 @@ public class PdfPageView extends ZoomScrollView {
     // ------------------------------------------------------------ 渲染与缓存
 
     private void requestRender(final int index) {
+        if (paused) return;                       // 总览盖在上面时不为看不见的页排队
         if (!ready || bitmaps == null || rendering == null) return;
         if (index < 0 || index >= pageCount) return;
         if (isBroken(index)) return;
@@ -653,6 +929,25 @@ public class PdfPageView extends ZoomScrollView {
         worker.execute(new Runnable() {
             @Override
             public void run() {
+                // v2.3.1：排到时先看视口还在不在这一页附近。
+                // 拖动滚动条从第 1 页滑到第 115 页，队列里会积压几十页，
+                // 每页 ~300 ms（实测扫描件 213+46），落点页排在最后要等十几秒。
+                // 丢弃已经不在这附近的页，代价只有几微秒。
+                if (!stillWanted(index, stepAtRequest)) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (rendering != null && index < rendering.length) {
+                                rendering[index] = false;   // 允许以后再排
+                            }
+                            // 万一这期间用户又滑回来了，清标志后需要重绘一次才会重新排队
+                            if (RenderWindow.accepts(index, wantFrom, wantTo, RenderWindow.AHEAD)) {
+                                invalidate();
+                            }
+                        }
+                    });
+                    return;
+                }
                 Bitmap bmp = null;
                 Throwable failure = null;
                 try {
@@ -721,6 +1016,18 @@ public class PdfPageView extends ZoomScrollView {
                 });
             }
         });
+    }
+
+    /**
+     * 排到这一页时，视口还关不关心它。
+     *
+     * 三个放行条件：文档没关、缩放刻度没变（旧分辨率的图没用）、页号还在可见范围附近。
+     * 判定本身在 {@link RenderWindow} 里，纯算术，可 headless 验证。
+     */
+    private boolean stillWanted(int index, int stepAtRequest) {
+        if (closed) return false;
+        if (stepAtRequest != renderStep) return false;
+        return RenderWindow.accepts(index, wantFrom, wantTo, RenderWindow.AHEAD);
     }
 
     /** 超预算时优先丢掉离当前页最远的缓存。 */
