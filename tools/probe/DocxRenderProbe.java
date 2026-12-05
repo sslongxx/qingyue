@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer.probe;
+package com.QingYue.viewer.probe;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -6,9 +6,9 @@ import android.graphics.Canvas;
 import android.os.Looper;
 import android.view.View;
 
-import com.sslongxxpdf.viewer.DocxLoader;
-import com.sslongxxpdf.viewer.DocxModel;
-import com.sslongxxpdf.viewer.DocxView;
+import com.QingYue.viewer.DocxLoader;
+import com.QingYue.viewer.DocxModel;
+import com.QingYue.viewer.DocxView;
 
 import java.io.File;
 import java.io.FileOutputStream;

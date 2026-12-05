@@ -1,11 +1,11 @@
-package com.sslongxxpdf.viewer.probe;
+package com.QingYue.viewer.probe;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.pdf.PdfRenderer;
 import android.os.ParcelFileDescriptor;
 
-import com.sslongxxpdf.viewer.NightFilter;
+import com.QingYue.viewer.NightFilter;
 
 import java.io.File;
 import java.io.FileOutputStream;

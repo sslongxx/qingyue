@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer.probe;
+package com.QingYue.viewer.probe;
 
 import android.content.Context;
 import android.graphics.Typeface;
@@ -40,8 +40,16 @@ public final class Boot {
         Object thread = at.getMethod("systemMain").invoke(null);
         sContext = (Context) at.getMethod("getSystemContext").invoke(thread);
 
-        Method init = Typeface.class.getMethod("init");
-        init.invoke(null);
+        Method init = null;
+        try {
+            init = Typeface.class.getMethod("init");
+        } catch (NoSuchMethodException e) {
+            // Android 9 及更早有这个方法；部分版本已经删掉/改名，没有就算了：
+            // 探针子类自己用 Typeface.createFromFile 指定字体文件，本来就不依赖默认字体。
+        }
+        if (init != null) {
+            init.invoke(null);
+        }
         return sContext;
     }
 }

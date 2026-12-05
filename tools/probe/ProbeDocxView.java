@@ -1,10 +1,10 @@
-package com.sslongxxpdf.viewer.probe;
+package com.QingYue.viewer.probe;
 
 import android.content.Context;
 import android.graphics.Typeface;
 import android.util.AttributeSet;
 
-import com.sslongxxpdf.viewer.DocxView;
+import com.QingYue.viewer.DocxView;
 
 import java.io.File;
 

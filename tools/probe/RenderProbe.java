@@ -1,4 +1,4 @@
-package com.sslongxxpdf.viewer.probe;
+package com.QingYue.viewer.probe;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -18,7 +18,7 @@ import java.io.FileOutputStream;
  *
  * 运行方式（见 tools/run_render_probe.sh）：
  *   CLASSPATH=probe.jar app_process -Xnoimage-dex2oat / \
- *       com.sslongxxpdf.viewer.probe.RenderProbe <pdf> <out.png> [pageIndex] [width]
+ *       com.QingYue.viewer.probe.RenderProbe <pdf> <out.png> [pageIndex] [width]
  */
 public final class RenderProbe {
 
