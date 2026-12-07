@@ -15,6 +15,7 @@
 #   WORK          构建工作目录，默认 $HOME/build/pdfviewer
 #   SIGN=0        跳过签名，只产出未签名 APK（CI / 调试用）
 #   KS / KS_PASS / KS_ALIAS   签名密钥；不设时按下面的「签名」一节自动查找
+#   KS_KEY_PASS   私钥密码（只有 JKS 分设两套密码时才需要，默认同 KS_PASS）
 #
 # 签名密钥（keystore）**不要提交到 Git**：拿到它的人可以冒名发布更新。见 RELEASING.md。
 #
@@ -30,8 +31,8 @@ APP=pdfviewer
 BRAND=qingyue
 MIN_SDK=26
 TARGET_SDK=34
-VERSION_CODE=30
-VERSION_NAME="2.8.1"
+VERSION_CODE=31
+VERSION_NAME="2.8.2"
 
 APK_NAME="$BRAND-v$VERSION_NAME"
 WORK="${WORK:-$HOME/build/$APP}"
@@ -39,6 +40,8 @@ OUT="$WORK/out"
 SIGN="${SIGN:-1}"
 KS="${KS:-}"
 KS_PASS="${KS_PASS:-}"
+# 老式 JKS 允许「库密码」和「私钥密码」不同（PKCS12 一般相同）。分开接，默认沿用库密码。
+KS_KEY_PASS="${KS_KEY_PASS:-}"
 KS_ALIAS="${KS_ALIAS:-pdfviewer}"
 # 密钥查找顺序：$KS > 仓库内的 keystore/（本机开发用，已 gitignore）> ~/.config/pdfviewer/
 LEGACY_KS="$HERE/keystore/pdfviewer.jks"
@@ -139,11 +142,15 @@ if [ -z "$KS" ]; then
   chmod 600 "$LOCAL_CFG/pass.txt"
   echo "    首次构建：已生成签名密钥 $KS"
   echo "    ⚠️ 请备份 $KS 和 $LOCAL_CFG/pass.txt：丢了就无法给已安装的用户发更新"
+  echo "    ⚠️ 这是一把**新的**密钥。如果是在给已发布的应用做更新，签出来的包装不上"
+  echo "       （报「签名不一致」）——把线上的 keystore 放进 keystore/pdfviewer.jks 再构建。"
+  echo "       签名后核对证书指纹是否等于 RELEASING.md 里记的那串。"
 fi
 if [ -z "$KS_PASS" ]; then
   echo "❌ 找不到签名密码。设置 KS_PASS，或把密码写进 keystore/pass.txt（该文件已 gitignore）"
   exit 1
 fi
+KS_KEY_PASS="${KS_KEY_PASS:-$KS_PASS}"
 mkdir -p "$(dirname "$KS")"
 if [ ! -f "$KS" ]; then
   echo "    生成自签名密钥: $KS"
@@ -152,10 +159,44 @@ if [ ! -f "$KS" ]; then
     -storepass "$KS_PASS" -keypass "$KS_PASS" \
     -dname "CN=pdf, O=sslongxxpdf, C=CN" >/dev/null 2>&1
 fi
-apksigner sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
-  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
+
+# 别名兜底：外来 keystore 的别名往往不叫 pdfviewer，而 alias 记错只会得到一句
+# 「No key with alias ... found」的报错。这里先看一眼库里有几个私钥条目：
+# 如果只有一个，就用它（并在日志里说出来），省得为一个名字反复试。
+# 两处细节：LANG=C 让 keytool 说英文，否则 zh_CN 下「私钥条目」的措辞匹配不上；
+# 比较时转小写，因为 JKS 的别名大小写不敏感，`keytool -list` 还会把 keyA 显示成 keya。
+list_aliases() {
+  LANG=C keytool -list -keystore "$KS" -storepass "$KS_PASS" 2>/dev/null \
+    | sed -n 's/^\([^,]*\),.*PrivateKeyEntry.*$/\1/p'
+}
+if ! list_aliases | tr 'A-Z' 'a-z' | grep -qx "$(printf '%s' "$KS_ALIAS" | tr 'A-Z' 'a-z')"; then
+  ONLY_ALIAS="$(list_aliases | head -2)"
+  if [ -n "$ONLY_ALIAS" ] && [ "$(printf '%s\n' "$ONLY_ALIAS" | wc -l)" -eq 1 ]; then
+    echo "    密钥库里只有别名「$ONLY_ALIAS」，改用它（原定 $KS_ALIAS）"
+    KS_ALIAS="$ONLY_ALIAS"
+  else
+    echo "❌ 密钥库里找不到别名 $KS_ALIAS。库内私钥条目："
+    list_aliases | sed 's/^/    /'
+    echo "   用 KS_ALIAS=<别名> 指定正确的名字"
+    exit 1
+  fi
+fi
+
+# 签名失败时 apksigner 会糊一脸 UnrecoverableKeyException 堆栈，真正的原因（密码或别名）
+# 埋在最后一行，这里只留最后一句，再补两句能直接照做的提示。
+if ! apksigner sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_KEY_PASS" \
   --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-  --out "$FINAL_APK" "$OUT/aligned.apk"
+  --out "$FINAL_APK" "$OUT/aligned.apk" >"$OUT/sign.log" 2>&1; then
+  # 堆栈末行往往是「... 4 more」，真正的原因在最后一条 Caused by 上
+  SIGN_ERR="$(grep -E '^Caused by:' "$OUT/sign.log" | tail -1)"
+  [ -n "$SIGN_ERR" ] || SIGN_ERR="$(tail -1 "$OUT/sign.log")"
+  echo "❌ 签名失败：$SIGN_ERR"
+  echo "   常见原因："
+  echo "   · 私钥密码和库密码不同（老式 JKS）→ 加 KS_KEY_PASS=<私钥密码>"
+  echo "   · 别名不对 → 加 KS_ALIAS=<别名>（脚本会列出库里有哪些私钥条目）"
+  exit 1
+fi
 
 echo "==> 校验签名"
 apksigner verify --print-certs "$FINAL_APK" | head -6

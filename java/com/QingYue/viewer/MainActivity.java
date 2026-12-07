@@ -332,30 +332,45 @@ public class MainActivity extends Activity {
 
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            // ViewHolder 复用（v2.8.2）：convertView 非空时直接取 tag 里的子视图引用，
+            // 不再每行每帧重复 findViewById（列表快速滚动时能明显少掉查找与 GC 压力）。
             View v = convertView;
+            ViewHolder h;
             if (v == null) {
                 v = LayoutInflater.from(MainActivity.this).inflate(R.layout.item_file, parent, false);
+                h = new ViewHolder();
+                h.badge = (ImageView) v.findViewById(R.id.badge);
+                h.name = (TextView) v.findViewById(R.id.name);
+                h.meta = (TextView) v.findViewById(R.id.meta);
+                h.typeLabel = (TextView) v.findViewById(R.id.typeLabel);
+                v.setTag(h);
+            } else {
+                h = (ViewHolder) v.getTag();
             }
             DocItem it = items.get(position);
-            ImageView badge = (ImageView) v.findViewById(R.id.badge);
-            TextView name = (TextView) v.findViewById(R.id.name);
-            TextView meta = (TextView) v.findViewById(R.id.meta);
-            TextView typeLabel = (TextView) v.findViewById(R.id.typeLabel);
 
             int color = it.isDir ? getResources().getColor(R.color.type_dir) : colorFor(it.type);
-            name.setText(it.name);
-            badge.setImageResource(it.isDir ? R.drawable.ic_folder : R.drawable.ic_file);
-            badge.setColorFilter(color);
-            badge.setBackground(typeTile(color));
-            typeLabel.setTextColor(color);
+            h.name.setText(it.name);
+            h.badge.setImageResource(it.isDir ? R.drawable.ic_folder : R.drawable.ic_file);
+            h.badge.setColorFilter(color);
+            h.badge.setBackground(typeTile(color));
+            h.typeLabel.setTextColor(color);
             if (it.isDir) {
-                typeLabel.setText("目录");
-                meta.setText(getString(R.string.folder_label));
+                h.typeLabel.setText("目录");
+                h.meta.setText(getString(R.string.folder_label));
             } else {
-                typeLabel.setText(it.badge());
-                meta.setText(formatSize(it.size) + "  ·  " + formatDate(it.modified));
+                h.typeLabel.setText(it.badge());
+                h.meta.setText(formatSize(it.size) + "  ·  " + formatDate(it.modified));
             }
             return v;
+        }
+
+        /** getView 的复用标签：缓存一行的四个子视图引用。 */
+        private final class ViewHolder {
+            ImageView badge;
+            TextView name;
+            TextView meta;
+            TextView typeLabel;
         }
     }
 }

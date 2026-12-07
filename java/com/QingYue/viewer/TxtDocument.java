@@ -343,9 +343,12 @@ final class TxtDocument {
                 float used = paint.measureText(text, p, cut);
                 if (used + paint.measureText(text, cut, cut + 1) <= width * 1.02f) cut++;
             }
-            // 不要把 emoji 之类的代理对劈成两半
+            // 不要把 emoji 之类的代理对劈成两半：断点若落在高代理之后就退回它前面
             if (cut < end && Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
-            if (cut <= p) cut = p + 1;
+            // 兜底必须前进，且前进的是「一个完整码点」而不是一个 char（v2.8.2）。
+            // 否则当一行只放得下 emoji 的一半时，cut=p+1 会把代理对从中间劈开，
+            // 两行各留半个代理、显示成乱码。codePointAt 对孤立代理返回 1，安全。
+            if (cut <= p) cut = p + Character.charCount(text.codePointAt(p));
 
             addLine(base + p, base + cut);
             p = cut;

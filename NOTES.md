@@ -8,7 +8,10 @@
 | 文件 | 管什么 | 备注 |
 |---|---|---|
 | `MainActivity` | 文件列表、权限引导、系统「打开文件」 | |
-| `ReaderActivity` | 阅读界面的胶水：打开文档、顶栏按钮、复制弹窗 | 依赖下面所有 |
+| `ReaderActivity` | 阅读界面的胶水：打开文档、顶栏按钮、复制弹窗 | 依赖下面所有；v2.8.2 把三类格式的分发与后台加载拆了出去 |
+| `IncomingFiles` | 外部 Uri → 缓存文件：复制、取显示名，负责关流 | 纯 IO，不碰界面（v2.8.2） |
+| `BackgroundLoad` | 「后台线程解析 → 回主线程」的模板，页面销毁后丢弃回调 | 不依赖 android.*，有探针（v2.8.2） |
+| `QuickSteps` | 顶栏快捷条的倍率/字号档位表与档位换算 | 纯函数，有探针（v2.8.2） |
 | `ZoomScrollView` | 连续滚动 + 缩放 + 惯性的**唯一实现** | 被两个阅读视图继承 |
 | `PdfPageView` | PDF：渲染、位图缓存、页面排版 | 继承 `ZoomScrollView` |
 | `TxtView` | TXT：字号、绘制、与后台排版的胶水 | 继承 `ZoomScrollView` |
@@ -744,6 +747,158 @@ minSdk 26 起真机都走 `mipmap-anydpi-v26/ic_launcher.xml`，所以设备的�
 所以校验函数必须接受"末尾不完整"，否则文件长度、缓冲区大小一换就可能复发。
 真要严格校验，就解码到 `endOfInput=true` 并自己容忍最后一个字符。
 
+## 六点二十、通读修 bug 与结构整理（v2.8.2）
+
+这一版没有加功能，是把 29 个文件通读一遍后修掉的真实 bug，并顺手把三处复制粘贴
+收成了独立的小类。几个新类都不依赖 `android.*`，所以在普通 JDK 上就能跑探针
+（见规矩 20），这是能回归这些改动的前提。
+
+### 72. 字母列表编号整体错位一格
+
+**症状**：docx 里的字母编号列表，第一项显示 `b.`，第 26 项显示 `a.`，大小写都错；
+数字和罗马数字编号正常，所以不容易被注意到。
+
+**根因**：`DocxModel.marker()` 用 `(char)('a' + index % 26)` 算字母，但 `index` 是从 1
+开始的，等于整体偏移了一格；第 26 项 `26 % 26 == 0` 又绕回 `a`。
+
+**修法**：抽成 `letterOffset(index) = Math.floorMod(index - 1, 26)`。用 `floorMod` 而不是 `%`，
+是因为某些文档把 `start` 写成 0，`%` 会得到负数、画出字母表之前的控制字符。
+`Math.floorMod` 自 API 24 可用，低于本工程 minSdk 26。`DocxMarkerProbe` 钉住了 14 项。
+
+### 73. 复制外部 Uri 的那段代码抄了五遍，而且流没关
+
+**症状**：`openTxtUri` / `openUri` / `openDocxUri` / `openPptxUri` / `openEpubUri` 五个方法
+各有一段一模一样的「打开输入流 → 写到缓存目录」，约 70 行重复。`in.close()` / `out.close()`
+写在 `try` 的末尾而不是 `finally`：复制途中抛异常（权限被收回、磁盘满、provider 断开），
+两个流都不会被关闭。
+
+**修法**：收成 `IncomingFiles.copyToCache()`，用 `finally` 关流；`openInputStream` 返回 null
+和 `openFileDescriptor` 抛异常都按"拿不到文件"处理，由调用方提示。顺带修了 `queryDisplayName`
+的兜底名：以前认不出名字时写死 `document.pdf`，现在给一个不带扩展名的名字，让 `DocTypes`
+按 MIME 判定（坑 3 的原则）。
+
+### 74. 一行只放得下半个 emoji 时，兜底会把它劈开
+
+**症状**：字号很大、或者一个 emoji 前面刚好顶到行尾时，TXT 里出现方块或问号。
+
+**根因**：`TxtDocument.wrapParagraph()` 在断点落进代理对时会先退一步（`cut--`），
+然后兜底 `if (cut <= p) cut = p + 1`。当 `text.charAt(p)` 本身是高代理、而 `breakText`
+只放得下一个 char 时，`cut` 先被减回 `p`，兜底又把它推到 `p + 1` —— 正好停在代理对中间。
+
+**修法**：兜底推进「一个完整码点」：`cut = p + Character.charCount(text.codePointAt(p))`。
+`codePointAt` 对孤立代理返回 1，不会越界到 `end` 之后（高代理后面一定还跟着低代理）。
+这一条绑着 `Paint` 的测量结果，探针跑不了，**要真机确认**：把字号调到最大，打开一行连续 emoji。
+
+### 75. 数字实体的 NUL / 孤立代理 / C1 控制码被原样写进正文
+
+**症状**：EPUB 正文里偶发方块、问号，或者本该是「—」的地方什么都没有。
+
+**根因**：`decodeEntities()` 对 `&#N;` 直接 `appendCodePoint(N)`，而浏览器（HTML5 规范）
+会先做一步规范化：
+
+| 写法 | 以前输出 | 现在输出 |
+|---|---|---|
+| `&#0;` | NUL 字符（画出方块） | U+FFFD |
+| `&#xD800;` 等孤立代理 | 半个代理，UTF-8 写出时变成 `?` | U+FFFD |
+| `&#151;` `&#133;` `&#146;` 这类 0x80~0x9F | 不可见的 C1 控制码 | Windows-1252 对照字符（`—` `…` `’`） |
+
+最后一行最常见：Word 另存的 HTML 里大量使用 `&#151;`，原样输出就是一个看不见的控制字符。
+
+**修法**：加 `normalizeCodePoint()`，只处理上面三种情况；其余码点（包括 0x10FFFF 以内的
+非字符）按规范原样保留，不擅自替换。`EpubTextPureProbe` 钉住了全部规则，并且这条规则
+做过**差分验证**：对修改前后的 `EpubLoader` 喂同一组 28 条 HTML 样本，除上表三类实体外
+输出逐字节一致。
+
+### 76. 页面退出了，后台解析线程还会回来碰视图
+
+**症状**：打开大 docx 后立刻返回，没有任何提示，但解析完成后仍会执行 `setDocument`、
+`setText` —— 给一个已经销毁的 Activity 做排版。
+
+**根因**：三种格式的 `openXxx()` 都是 `new Thread` + `runOnUiThread`，没有判断页面是否还活着。
+
+**修法**：三处收成 `BackgroundLoad.load()`，回调前先问 `Alive`（Activity 传
+`!isFinishing() && !isDestroyed()`）。`BackgroundLoadProbe` 钉住了成功 / 失败 / 页面销毁 /
+返回 null 四条路径。
+
+### 77. 抽常量的时候先 grep 原值，别凭印象写
+
+抽 `QuickSteps.ZOOM` 的时候差点把档位写成 0.5~5.0 —— 实际是 v2.6.4 定下的 16%~400%
+（坑 58）。幸好编译前回头看了原文件。所以 `QuickStepsProbe` 把档位数量和首尾值都钉死了，
+以后再动这张表，探针会先叫。
+
+### 78. 在 x86_64 Linux 上构建比在手机上简单得多
+
+v2.8.2 的构建环境是一台 x86_64 Linux（普通 JDK 20 + 官方 build-tools 34），不是 Termux：
+
+- `aapt2` 直接用官方 `build-tools_r34-linux.zip` 里的二进制，不需要 Termux 那套 proot 兼容（坑 1）；
+- `d8` 用 `java -cp lib/d8.jar com.android.tools.r8.D8`（`d8.jar` 没有 Main-Class）；
+- `android.jar` 从 `platform-34-ext7_r03.zip` / `platform-26_r02.zip` / `platform-28_r04.zip` 里取；
+- `dl.google.com` 偶发 502，`curl --retry 5 --retry-all-errors` 就能过。
+
+基线验证：用未修改的源码构建出的 APK 与发布的 v2.8.1 **字节数完全一致**（294 091），
+签名证书指纹也一致，说明工具链可以复现官方产物。
+
+### 79. APK 大小不变，不代表代码没变（4096 对齐会吃掉小改动）
+
+**症状**：v2.8.2 改了十几个文件、dex 从 175 296 长到 178 784（压缩后 +1 529），
+但 `dist/*.apk` 还是 **294 091** 字节，和 v2.8.1 一模一样，很容易误判成"构建没生效"。
+
+**根因**：`apksigner` 签名时会把 APK Signing Block 的起点对齐到 **4096 字节**边界，
+在最后一个条目和签名块之间补 0。整个包的构成是：
+
+```
+[条目区][补 0 到 4096 边界][签名块 4096][中央目录 3253][EOCD 22]
+```
+
+v2.8.1：条目区结束 283 747 → 补 2 973 字节到 286 720（70×4096）
+v2.8.2：条目区结束 285 275 → 补 1 445 字节到 286 720
+两边补完都在同一个 4096 桶里，签名块、中央目录、EOCD 又完全一样，所以总长一字不差。
+**只要增长量没把补 0 吃干净，总大小就不会变**；v2.8.2 再长 1 446 字节（压缩后）就会跳到 298 187。
+
+**怎么确认改动真的进去了**：别只看大小，看 dex——
+
+```sh
+unzip -lv dist/*.apk classes.dex          # 未压缩长度会变
+dexdump -d classes.dex | grep "name.*routeByType"   # 新方法在不在
+aapt2 dump badging dist/*.apk | head -1   # versionCode/versionName
+```
+
+**顺带记住**：无签名包（`SIGN=0`）的条目区不含 v1 签名的 3 个 `META-INF` 文件（约 4.8 KB），
+所以它比签名包小一万多字节，不能用它讨论"安装包体积"。
+
+### 80. 找不到 keystore 时 build.sh 会自己造一把，签出来的包装不上
+
+**症状**：包能构建、能签名、`apksigner verify` 也说 "Verifies"，但装到手机上弹
+「安装包和已安装应用的签名不一致，是否先卸载」——就是装不上。
+
+**根因**：`build.sh` 第 6 步在找不到 keystore 时会**静默生成**一把新的
+（`~/.config/pdfviewer/pdfviewer.jks`），然后照常签名。日志里只有一行"首次构建：已生成签名密钥"，
+很像正常输出；指纹也长得像模像样，不看具体值根本发现不了。
+
+v2.8.2 就是这么踩的：在新环境（x86_64 沙箱）跑基线编译，脚本给自己造了一把
+`436b4b8d…7073a5f5`，之后所有构建都用它，直到安装时才暴露。
+
+**怎么防**：
+
+```sh
+# 签完必须核对指纹，且和 RELEASING.md 里那串逐字符比
+apksigner verify --print-certs dist/qingyue-vX.Y.apk | grep "SHA-256 digest"
+# 正确值：85ba51e8847cacfd5c2b72d56bb81bfe4909486a0dcb86e55547a96116ee89f4
+```
+
+**规矩**：正式出包前先确认 `keystore/pdfviewer.jks` 存在且指纹对得上；
+`build.sh` 生成新密钥时现在会额外警告"这是新密钥，给已发布应用做更新会装不上"。
+
+**另一个坑（同一次踩出来的）**：`apksigner verify --verbose` 在 `minSdk >= 24` 时会把
+`Verified using v1 scheme` 报成 **false**，因为系统会用 v2、v1 不参与验证——**不代表没做 v1 签名**。
+要确认 v1 真的在：
+
+```sh
+jarsigner -verify dist/*.apk | tail -2          # "jar verified."
+apksigner verify --min-sdk-version 21 --verbose dist/*.apk | grep "v1 scheme"   # true
+unzip -l dist/*.apk | grep META-INF             # .SF / .RSA / MANIFEST.MF 三个文件
+```
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
@@ -814,12 +969,33 @@ minSdk 26 起真机都走 `mipmap-anydpi-v26/ic_launcher.xml`，所以设备的�
 
     每次递增 `versionCode` +1，并且和 `VERSION_NAME` 一起在 `build.sh` 与
     `AndroidManifest.xml` **两处**同步（见坑 66）。删功能按"功能变化"算，走第二位。
+20. **四个不依赖 android.* 的探针，在普通 JDK 上就能跑**（不需要 app_process、不需要真机）：
+
+    | 探针 | 什么时候跑 | 钉住什么 |
+    |---|---|---|
+    | `DocxMarkerProbe` | 改列表编号（`DocxModel.marker`） | 字母/罗马/小数编号，14 项 |
+    | `EpubTextPureProbe` | 改 HTML 抽取或实体解码（`EpubLoader`） | 去标签/换行/实体规则，21 项 |
+    | `QuickStepsProbe` | 改快捷条档位表（`QuickSteps`） | 档位范围、最近档位、越界夹取 |
+    | `BackgroundLoadProbe` | 改后台加载模板（`BackgroundLoad`） | 成功/失败/页面销毁/返回 null |
+
+    ```sh
+    J=build/probe-jvm && mkdir -p $J && JAR=$HOME/android-sdk/platforms/android-34/android.jar
+    javac -encoding UTF-8 -source 8 -target 8 -nowarn -bootclasspath $JAR -d $J \
+      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding}.java \
+      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe}.java
+    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe; do
+      java -cp $J:$JAR com.QingYue.viewer.probe.$p | tail -1
+    done
+    ```
+    最后一行输出 `*_PROBE_RESULT=OK` 才算过；真机上照旧用 `run_probe.sh`。
+    `DocItem` 引用了 `android.net.Uri`，所以编译时要带 `-bootclasspath $JAR`，运行时这些路径不碰它。
 
 ## 八、还欠着的债
 
 | 项 | 说明 |
 |---|---|
-| `ReaderActivity` 1043 行 | v2.7.0 删掉 docx 编辑后已无"最难验证"的那块；剩下是各类文档的打开/解析、顶栏与 ⋯ 面板、页面总览开关。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
+| `ReaderActivity` 969 行（v2.8.2 前 1044） | v2.8.2 已把格式分发（`routeByType`）、后台加载（`BackgroundLoad`）、外部文件复制（`IncomingFiles`）拆出去；剩下是顶栏/快捷条、⋯ 面板、页面总览开关和几个弹窗，都绑着界面状态。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
+| ⋯ 面板与几个弹窗仍在 `ReaderActivity` 内 | `showMorePanel`（约 70 行）、`showJumpDialog`、`showParagraphText`、目录弹窗都直接持有 Activity 的 View。要拆可先做「只构建 View、回调由 Activity 给」的 `ReaderTocPanel` / `ReaderJumpDialog`，和已有的 `ReaderMorePanel` 同一种做法。 |
 | `PdfPageView` 的位图缓存仍在类内（约 150 行） | 可以抽成 `PageRasterCache`。没做是因为并发细节多，收益是"更短"而不是"更对"。 |
 | PDF 渲染宽度上限 2000px | 3 倍以上放大发虚。真正解法是分块渲染（只渲染可视区域的高分辨率切片）。 |
 | `DocxView` 619 行 | 段落排版、表格排版、绘制指令流都在一个类里；要拆可按这三块分。 |

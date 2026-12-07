@@ -57,6 +57,32 @@ public final class EpubLoader {
     private EpubLoader() {
     }
 
+    // ------------------------------------------------------------ 预编译正则（v2.8.2）
+    // 这些模式在解析一本 EPUB 时会被调用成几十上百次（每章一次 htmlToText / decodeEntities /
+    // detectCharset）。String.replaceAll 每次都会重新 Pattern.compile，纯属浪费；
+    // 全部预编译成 static final，行为不变，只省 CPU。
+    private static final Pattern RE_XML_ENCODING = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([A-Za-z0-9_\\-]+)[\"']");
+    private static final Pattern RE_META_CHARSET = Pattern.compile("(?i)charset\\s*=\\s*[\"']?([A-Za-z0-9_\\-]+)");
+    private static final Pattern RE_NCX_ITEM = Pattern.compile(
+            "(?is)<text[^>]*>(.*?)</text>.*?<content[^>]*src\\s*=\\s*[\"']([^\"']+)[\"']");
+    private static final Pattern RE_NAV_BLOCK = Pattern.compile("(?is)<nav\\b[^>]*>(.*?)</nav>");
+    private static final Pattern RE_NAV_A = Pattern.compile(
+            "(?is)<a\\b[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>");
+    private static final Pattern RE_NUM_ENTITY = Pattern.compile("&#(x?)([0-9a-fA-F]+);");
+    private static final Pattern RE_STRIP_TAGS = Pattern.compile("(?is)<[^>]+>");
+    private static final Pattern RE_WS_RUN = Pattern.compile("\\s+");
+    // htmlToText 用
+    private static final Pattern RE_SCRIPT = Pattern.compile("(?is)<(script|style|head|title)\\b.*?</\\1\\s*>");
+    private static final Pattern RE_COMMENT = Pattern.compile("(?is)<!--.*?-->");
+    private static final Pattern RE_BR = Pattern.compile("(?i)<br\\s*/?>");
+    private static final Pattern RE_BLOCK_END = Pattern.compile("(?i)</(p|div|h[1-6]|li|tr|blockquote|section|article|figcaption)\\s*>");
+    private static final Pattern RE_HR = Pattern.compile("(?i)<(hr|/tr)\\s*/?>");
+    private static final Pattern RE_TD = Pattern.compile("(?i)</t[dh]\\s*>");
+    private static final Pattern RE_TAG = Pattern.compile("<[^>]+>");
+    private static final Pattern RE_SPACES = Pattern.compile("[ \\t\\x0B\\f\\r]+");
+    private static final Pattern RE_NL_PAD = Pattern.compile(" *\\n *");
+    private static final Pattern RE_NL_MANY = Pattern.compile("\\n{3,}");
+
     /** 解析 epub，把正文按 spine 顺序写成 UTF-8 文本；目录里的 charOffset 指向对应章节开头。 */
     public static Result load(File epub, File outTxt) throws Exception {
         ZipFile zip = new ZipFile(epub);
@@ -229,9 +255,7 @@ public final class EpubLoader {
             int end = s.toLowerCase().lastIndexOf("</navmap>");
             s = end > map ? s.substring(map, end) : s.substring(map);
         }
-        Matcher m = Pattern.compile(
-                "(?is)<text[^>]*>(.*?)</text>.*?<content[^>]*src\\s*=\\s*[\"']([^\"']+)[\"']")
-                .matcher(s);
+        Matcher m = RE_NCX_ITEM.matcher(s);
         while (m.find()) {
             String label = cleanLabel(m.group(1));
             String src = resolve(dirOf(href), stripFragment(m.group(2)));
@@ -244,7 +268,7 @@ public final class EpubLoader {
         String s = readText(zip, href, null);
         if (s == null) return;
         String section = s;
-        Matcher nav = Pattern.compile("(?is)<nav\\b[^>]*>(.*?)</nav>").matcher(s);
+        Matcher nav = RE_NAV_BLOCK.matcher(s);
         String tocNav = null;
         while (nav.find()) {
             String block = nav.group();
@@ -255,8 +279,7 @@ public final class EpubLoader {
             if (tocNav == null) tocNav = block;
         }
         if (tocNav != null) section = tocNav;
-        Matcher a = Pattern.compile("(?is)<a\\b[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>")
-                .matcher(section);
+        Matcher a = RE_NAV_A.matcher(section);
         while (a.find()) {
             String label = cleanLabel(a.group(2));
             if (label.isEmpty()) continue;
@@ -265,9 +288,9 @@ public final class EpubLoader {
     }
 
     private static String cleanLabel(String raw) {
-        String s = raw.replaceAll("(?is)<[^>]+>", " ");
+        String s = RE_STRIP_TAGS.matcher(raw).replaceAll(" ");
         s = decodeEntities(s);
-        return s.replaceAll("\\s+", " ").trim();
+        return RE_WS_RUN.matcher(s).replaceAll(" ").trim();
     }
 
     // ------------------------------------------------------------ 正文
@@ -306,37 +329,37 @@ public final class EpubLoader {
     }
 
     /** XHTML → 纯文本：去脚本/样式/标签，块级标签转换行，解实体。 */
-    static String htmlToText(String html) {
+    public static String htmlToText(String html) {
         String s = html;
-        s = s.replaceAll("(?is)<(script|style|head|title)\\b.*?</\\1\\s*>", " ");
-        s = s.replaceAll("(?is)<!--.*?-->", " ");
-        s = s.replaceAll("(?i)<br\\s*/?>", "\n");
-        s = s.replaceAll("(?i)</(p|div|h[1-6]|li|tr|blockquote|section|article|figcaption)\\s*>", "\n");
-        s = s.replaceAll("(?i)<(hr|/tr)\\s*/?>", "\n");
-        s = s.replaceAll("(?i)</t[dh]\\s*>", " ");
-        s = s.replaceAll("<[^>]+>", "");
+        s = RE_SCRIPT.matcher(s).replaceAll(" ");
+        s = RE_COMMENT.matcher(s).replaceAll(" ");
+        s = RE_BR.matcher(s).replaceAll("\n");
+        s = RE_BLOCK_END.matcher(s).replaceAll("\n");
+        s = RE_HR.matcher(s).replaceAll("\n");
+        s = RE_TD.matcher(s).replaceAll(" ");
+        s = RE_TAG.matcher(s).replaceAll("");
         s = decodeEntities(s);
-        s = s.replaceAll("[ \\t\\x0B\\f\\r]+", " ");
-        s = s.replaceAll(" *\\n *", "\n");
-        s = s.replaceAll("\\n{3,}", "\n\n");
+        s = RE_SPACES.matcher(s).replaceAll(" ");
+        s = RE_NL_PAD.matcher(s).replaceAll("\n");
+        s = RE_NL_MANY.matcher(s).replaceAll("\n\n");
         return s.trim();
     }
 
-    static String decodeEntities(String s) {
+    public static String decodeEntities(String s) {
         if (s.indexOf('&') < 0) return s;
         s = s.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
                 .replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
                 .replace("&mdash;", "—").replace("&ndash;", "–").replace("&hellip;", "…")
                 .replace("&ldquo;", "“").replace("&rdquo;", "”")
                 .replace("&lsquo;", "‘").replace("&rsquo;", "’").replace("&middot;", "·");
-        Matcher m = Pattern.compile("&#(x?)([0-9a-fA-F]+);").matcher(s);
+        Matcher m = RE_NUM_ENTITY.matcher(s);
         StringBuilder sb = new StringBuilder();
         int last = 0;
         while (m.find()) {
             sb.append(s, last, m.start());
             try {
                 int cp = Integer.parseInt(m.group(2), m.group(1).isEmpty() ? 10 : 16);
-                sb.appendCodePoint(cp);
+                sb.appendCodePoint(normalizeCodePoint(cp));
             } catch (Exception e) {
                 sb.append(m.group());
             }
@@ -345,6 +368,34 @@ public final class EpubLoader {
         sb.append(s, last, s.length());
         return sb.toString();
     }
+
+    /**
+     * HTML5「数字字符引用结束状态」规定的码点规范化（v2.8.2）。
+     *
+     * 浏览器对 {@code &#0;}、{@code &#xD800;}、{@code &#151;} 这类写法并不是原样输出码点：
+     *  - 0 → U+FFFD。原样输出会在正文里夹一个 NUL，TextView 画出方块，写进缓存 txt 也脏；
+     *  - 0xD800~0xDFFF（孤立代理）→ U+FFFD。appendCodePoint 会把半个代理塞进字符串，
+     *    UTF-8 编码时被替换成 '?'，整段文字就坏了；
+     *  - 0x80~0x9F → 按 Windows-1252 对照表换成可打印字符。Word 另存的 HTML 里
+     *    {@code &#151;}（—）、{@code &#133;}（…）很常见，原样输出是看不见的 C1 控制码。
+     * 其余码点（含 0x10FFFF 以内的非字符）按规范原样保留，不擅自替换。
+     */
+    private static int normalizeCodePoint(int cp) {
+        if (cp == 0 || (cp >= 0xD800 && cp <= 0xDFFF)) return 0xFFFD;
+        if (cp >= 0x80 && cp <= 0x9F) {
+            int mapped = CP1252[cp - 0x80];
+            return mapped == 0 ? cp : mapped;
+        }
+        return cp;
+    }
+
+    /** 0x80~0x9F → Unicode 对照表，0 表示该位置无映射（保留原控制码）。 */
+    private static final int[] CP1252 = {
+            0x20AC, 0,      0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+            0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,      0x017D, 0,
+            0,      0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+            0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0,      0x017E, 0x0178
+    };
 
     // ------------------------------------------------------------ 工具
 
@@ -391,9 +442,9 @@ public final class EpubLoader {
             return null;
         }
         if (head.startsWith("\u00EF\u00BB\u00BF")) return "UTF-8";
-        Matcher m = Pattern.compile("(?i)encoding\\s*=\\s*[\"']([A-Za-z0-9_\\-]+)[\"']").matcher(head);
+        Matcher m = RE_XML_ENCODING.matcher(head);
         if (m.find()) return m.group(1);
-        m = Pattern.compile("(?i)charset\\s*=\\s*[\"']?([A-Za-z0-9_\\-]+)").matcher(head);
+        m = RE_META_CHARSET.matcher(head);
         if (m.find()) return m.group(1);
         return null;
     }

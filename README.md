@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| 最新版本 | v2.8.1 |
+| 最新版本 | v2.8.2 |
 | 下载 | [Releases 页面](https://github.com/sslongxx/qingyue/releases/latest) |
 | 系统要求 | Android 8.0 及以上（minSdk 26，targetSdk 34） |
 | 包名 | `com.QingYue.viewer` |

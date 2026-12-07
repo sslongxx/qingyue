@@ -8,12 +8,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.ViewGroup;
@@ -29,10 +27,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -69,12 +63,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private static final int QUICK_NONE = 0;
     private static final int QUICK_FONT = 1;
     private static final int QUICK_ZOOM = 2;
-    /** PDF 倍率档位（滑块）。 */
-    /** v2.6.4：统一成 16%~400%（和捏合缩放的范围一致）。 */
-    private static final float[] ZOOM_STEPS = {
-            0.16f, 0.25f, 0.4f, 0.6f, 0.8f, 1f, 1.3f, 1.6f, 2f, 2.5f, 3.2f, 4f};
-    /** TXT 字号档位（sp）。 */
-    private static final float[] FONT_STEPS = {12f, 14f, 16f, 18f, 20f, 22f, 24f, 27f, 30f, 34f, 38f, 40f};
+    // 档位表和换算在 QuickSteps（v2.8.2 抽出），这里只保留引用名
+    private static final float[] ZOOM_STEPS = QuickSteps.ZOOM;
+    private static final float[] FONT_STEPS = QuickSteps.FONT;
 
     private View quickBar;
     private TextView quickLabel;
@@ -148,12 +139,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 if (quickMode == QUICK_ZOOM) {
-                    float z = ZOOM_STEPS[clampIndex(progress, ZOOM_STEPS.length)];
+                    float z = ZOOM_STEPS[QuickSteps.clampIndex(progress, ZOOM_STEPS.length)];
                     quickLabel.setText(getString(R.string.quick_zoom, Math.round(z * 100)));
                     pageView.setZoomLevel(z);
                     prefs.setPdfZoom(docKey, z);
                 } else if (quickMode == QUICK_FONT) {
-                    float sp = FONT_STEPS[clampIndex(progress, FONT_STEPS.length)];
+                    float sp = FONT_STEPS[QuickSteps.clampIndex(progress, FONT_STEPS.length)];
                     quickLabel.setText(getString(R.string.quick_font, Math.round(sp)));
                 }
             }
@@ -167,7 +158,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             public void onStopTrackingTouch(SeekBar seekBar) {
                 quickSeeking = false;
                 if (quickMode == QUICK_FONT) {
-                    float sp = FONT_STEPS[clampIndex(seekBar.getProgress(), FONT_STEPS.length)];
+                    float sp = FONT_STEPS[QuickSteps.clampIndex(seekBar.getProgress(), FONT_STEPS.length)];
                     txtView.setFontSizeSp(sp);
                     prefs.setTxtFontSize(sp);
                 }
@@ -266,7 +257,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 prefs.setPdfZoom(docKey, zoom);
                 if (!quickSeeking && quickMode == QUICK_ZOOM) {
                     quickSeeking = true;
-                    quickSeek.setProgress(nearestIndex(ZOOM_STEPS, zoom));
+                    quickSeek.setProgress(QuickSteps.nearestIndex(ZOOM_STEPS, zoom));
                     quickLabel.setText(getString(R.string.quick_zoom, Math.round(zoom * 100)));
                     quickSeeking = false;
                 }
@@ -339,71 +330,103 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         // 先看扩展名，认不出来才 sniff MIME；规则本身有探针钉着（DocTypesProbe）
         String intentMime = it != null ? it.getType() : getIntent().getType();
         int type = DocTypes.resolve(docName, intentMime);
+        routeByType(type, file, uri);
+    }
 
-        if (type == DocItem.TYPE_DOCX) {
-            epubMode = false;
-            setOverviewButton(0, null);
-            showReader(docxView);
-            updateControls();
-            if (file != null) openDocx(file);
-            else openDocxUri(uri);
-            return;
+    /**
+     * 按文档类型把内容分发到对应视图（v2.8.2 从 resolveAndOpen 的 if 链整理而来）。
+     *
+     * 每种格式要做的都是三件事：进不进 EPUB 模式、左上角按钮显示什么、用哪个视图承载。
+     * 以前五个 if 分支各抄一遍，改一处漏一处。这里按格式只写差异，
+     * 认不出 / 明确不支持的类型在这里直接给出提示。
+     *
+     * 注意 updateControls 放在 open 之前：它只看各视图当前的 visibility 决定快捷条模式，
+     * 而 openXxx 都是异步的（后台线程），调用顺序对它没有影响。
+     */
+    private void routeByType(int type, File file, Uri uri) {
+        switch (type) {
+            case DocItem.TYPE_DOCX:
+                epubMode = false;
+                setOverviewButton(0, null);
+                showReader(docxView);
+                updateControls();
+                if (file != null) openDocx(file);
+                else openDocxUri(uri);
+                break;
+            case DocItem.TYPE_TXT:
+                epubMode = false;
+                setOverviewButton(0, null);
+                showReader(txtView);
+                pageInfoView.setText("0%");
+                updateControls();
+                if (file != null) openTxt(file);
+                else openTxtUri(uri);
+                break;
+            case DocItem.TYPE_EPUB:
+                // EPUB 解析成 txt 后复用 TXT 视图；左上角按钮变成目录
+                epubMode = true;
+                epubToc = null;
+                setOverviewButton(R.drawable.ic_toc, getString(R.string.toc));
+                showReader(txtView);
+                pageInfoView.setText("…");
+                updateControls();
+                if (file != null) openEpub(file);
+                else openEpubUri(uri);
+                break;
+            case DocItem.TYPE_PPTX:
+                epubMode = false;
+                setOverviewButton(0, null);
+                showReader(docxView);
+                pageInfoView.setText("…");
+                updateControls();
+                if (file != null) openPptx(file);
+                else openPptxUri(uri);
+                Toast.makeText(this, R.string.pptx_hint, Toast.LENGTH_LONG).show();
+                break;
+            case DocItem.TYPE_PDF:
+                lastPage = prefs.lastPage(docKey);
+                epubMode = false;
+                setOverviewButton(R.drawable.ic_grid, getString(R.string.overview));
+                showReader(pageView);
+                updateControls();
+                if (file != null) pageView.openFile(file);
+                else openUri(uri);
+                break;
+            case DocItem.TYPE_PPT:
+                showUnsupported(getString(R.string.ppt_unsupported));
+                break;
+            case DocItem.TYPE_DOC:
+                showUnsupported(getString(R.string.unsupported_doc));
+                break;
+            default:
+                showUnsupported(getString(R.string.unsupported_other));
+                break;
         }
-        if (type == DocItem.TYPE_TXT) {
-            epubMode = false;
-            setOverviewButton(0, null);
-            showReader(txtView);
-            pageInfoView.setText("0%");
-            if (file != null) openTxt(file);
-            else openTxtUri(uri);
-            updateControls();
-            return;
-        }
-        if (type == DocItem.TYPE_EPUB) {
-            showReader(txtView);
-            setOverviewButton(R.drawable.ic_toc, getString(R.string.toc));
-            epubMode = true;
-            epubToc = null;
-            pageInfoView.setText("…");
-            if (file != null) openEpub(file);
-            else openEpubUri(uri);
-            updateControls();
-            return;
-        }
-        if (type == DocItem.TYPE_PPTX) {
-            epubMode = false;
-            setOverviewButton(0, null);
-            showReader(docxView);
-            pageInfoView.setText("…");
-            if (file != null) openPptx(file);
-            else openPptxUri(uri);
-            updateControls();
-            Toast.makeText(this, R.string.pptx_hint, Toast.LENGTH_LONG).show();
-            return;
-        }
-        if (type == DocItem.TYPE_PPT) {
-            showUnsupported(getString(R.string.ppt_unsupported));
-            return;
-        }
-        if (type == DocItem.TYPE_DOC) {
-            showUnsupported(getString(R.string.unsupported_doc));
-            return;
-        }
-        if (type != DocItem.TYPE_PDF) {
-            showUnsupported(getString(R.string.unsupported_other));
-            return;
-        }
+    }
 
-        lastPage = prefs.lastPage(docKey);
-        epubMode = false;
-        setOverviewButton(R.drawable.ic_grid, getString(R.string.overview));
-        showReader(pageView);
-        updateControls();
-        if (file != null) {
-            pageView.openFile(file);
-        } else {
-            openUri(uri);
-        }
+    // ------------------------------------------------------------ 后台解析（docx / pptx / epub 共用）
+
+    /**
+     * 在后台线程执行 job，成功回 ok、失败回 fail，两者都在主线程。
+     * 页面已退出（isFinishing / isDestroyed）时回调直接丢弃，不再碰已销毁的视图。
+     * 模板本身在 BackgroundLoad，这里只负责把 Activity 的线程与生命周期接进去。
+     */
+    private <T> void loadInBackground(String threadName, final BackgroundLoad.Job<T> job,
+                                      final BackgroundLoad.Done<T> ok,
+                                      final BackgroundLoad.Done<Exception> fail) {
+        BackgroundLoad.load(threadName, job, ok, fail,
+                new BackgroundLoad.Poster() {
+                    @Override
+                    public void post(Runnable r) {
+                        runOnUiThread(r);
+                    }
+                },
+                new BackgroundLoad.Alive() {
+                    @Override
+                    public boolean get() {
+                        return !isFinishing() && !isDestroyed();
+                    }
+                });
     }
 
     // ------------------------------------------------------------ 左上角快捷条 / 倍率锁定（v1.7）
@@ -427,12 +450,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         if (quickMode == QUICK_ZOOM) {
             quickSeek.setMax(ZOOM_STEPS.length - 1);
             float z = pageView.currentZoom();
-            quickSeek.setProgress(nearestIndex(ZOOM_STEPS, z));
+            quickSeek.setProgress(QuickSteps.nearestIndex(ZOOM_STEPS, z));
             quickLabel.setText(getString(R.string.quick_zoom, Math.round(z * 100)));
         } else {
             quickSeek.setMax(FONT_STEPS.length - 1);
             float sp = txtView.fontSizeSp();
-            quickSeek.setProgress(nearestIndex(FONT_STEPS, sp));
+            quickSeek.setProgress(QuickSteps.nearestIndex(FONT_STEPS, sp));
             quickLabel.setText(getString(R.string.quick_font, Math.round(sp)));
         }
         quickSeeking = false;
@@ -450,49 +473,25 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         quickBar.setVisibility(show && quickMode != QUICK_NONE ? View.VISIBLE : View.GONE);
     }
 
-    private static int nearestIndex(float[] steps, float value) {
-        int best = 0;
-        float bestD = Float.MAX_VALUE;
-        for (int i = 0; i < steps.length; i++) {
-            float d = Math.abs(steps[i] - value);
-            if (d < bestD) {
-                bestD = d;
-                best = i;
-            }
-        }
-        return best;
-    }
-
-    private static int clampIndex(int i, int size) {
-        return i < 0 ? 0 : (i >= size ? size - 1 : i);
-    }
-
     /** TXT：打开本地文件（排版在视图后台线程做）。 */
     private void openTxt(File f) {
         txtView.openFile(f);
     }
 
     private void openTxtUri(Uri uri) {
-        try {
-            File tmp = new File(getCacheDir(), "incoming.txt");
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) {
-                showUnsupported(getString(R.string.forbidden));
-                return;
-            }
-            FileOutputStream out = new FileOutputStream(tmp);
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            out.close();
-            openTxt(tmp);
-        } catch (Exception e) {
-            showUnsupported(getString(R.string.txt_failed, String.valueOf(e.getMessage())));
+        // 复制到缓存统一走 IncomingFiles（含资源关闭），这里只关心打开与失败提示
+        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.txt");
+        if (tmp == null) {
+            showUnsupported(getString(R.string.forbidden));
+            return;
         }
+        openTxt(tmp);
     }
 
-    /** 优先直接使用可定位的文件描述符；不可用时复制到缓存目录再打开。 */
+    /**
+     * 优先直接使用可定位的文件描述符（PdfRenderer 需要 seek，能省一次完整复制）；
+     * provider 不支持随机读取时（statSize<=0，例如某些云文档）退回复制到缓存再打开。
+     */
     private void openUri(Uri uri) {
         try {
             ParcelFileDescriptor p = getContentResolver().openFileDescriptor(uri, "r");
@@ -503,41 +502,17 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             if (p != null) p.close();
         } catch (Exception ignored) {
         }
-        try {
-            File tmp = new File(getCacheDir(), "incoming.pdf");
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) {
-                showUnsupported(getString(R.string.forbidden));
-                return;
-            }
-            FileOutputStream out = new FileOutputStream(tmp);
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            out.close();
-            pageView.openFile(tmp);
-        } catch (Exception e) {
-            showUnsupported(getString(R.string.pdf_failed, String.valueOf(e.getMessage())));
+        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.pdf");
+        if (tmp == null) {
+            showUnsupported(getString(R.string.forbidden));
+            return;
         }
+        pageView.openFile(tmp);
     }
 
     private String queryDisplayName(Uri uri) {
-        String name = null;
-        Cursor c = null;
-        try {
-            c = getContentResolver().query(uri, null, null, null, null);
-            if (c != null && c.moveToFirst()) {
-                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (idx >= 0) name = c.getString(idx);
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (c != null) c.close();
-        }
-        if (name == null) name = uri.getLastPathSegment();
-        if (name == null) name = "document.pdf";
-        return name;
+        // 兜底名不写死 .pdf（NOTES 坑 3）：认不出扩展名时交给 DocTypes 按 MIME 判定
+        return IncomingFiles.displayName(getContentResolver(), uri);
     }
 
     private void showUnsupported(String message) {
@@ -602,51 +577,35 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         if (overview != null && overview.isOpen()) overview.setNight(night || pageView.nightModeValue() != PdfPageView.NIGHT_OFF);
     }
 
+    /** PPTX 解析放后台线程；PPTX 也走 DocxView 显示。 */
     private void openPptx(final File f) {
-        new Thread(new Runnable() {
+        loadInBackground("pptx-load", new BackgroundLoad.Job<DocxModel>() {
             @Override
-            public void run() {
-                try {
-                    final DocxModel model = PptxLoader.load(f);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            docxModel = model;      // PPTX 也走 DocxView，复制文字共用
-                            docxView.setDocument(model);
-                            pageInfoView.setText("0%");
-                        }
-                    });
-                } catch (final Exception e) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            docxView.setError(getString(R.string.pptx_failed,
-                                    String.valueOf(e.getMessage())));
-                        }
-                    });
-                }
+            public DocxModel run() throws Exception {
+                return PptxLoader.load(f);
             }
-        }, "pptx-load").start();
+        }, new BackgroundLoad.Done<DocxModel>() {
+            @Override
+            public void run(DocxModel model) {
+                docxModel = model;      // PPTX 也走 DocxView，复制文字共用
+                docxView.setDocument(model);
+                pageInfoView.setText("0%");
+            }
+        }, new BackgroundLoad.Done<Exception>() {
+            @Override
+            public void run(Exception e) {
+                docxView.setError(getString(R.string.pptx_failed, String.valueOf(e.getMessage())));
+            }
+        });
     }
 
     private void openPptxUri(Uri uri) {
-        try {
-            File tmp = new File(getCacheDir(), "incoming.pptx");
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) {
-                showUnsupported(getString(R.string.forbidden));
-                return;
-            }
-            FileOutputStream out = new FileOutputStream(tmp);
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            out.close();
-            openPptx(tmp);
-        } catch (Exception e) {
-            docxView.setError(getString(R.string.pptx_failed, String.valueOf(e.getMessage())));
+        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.pptx");
+        if (tmp == null) {
+            docxView.setError(getString(R.string.forbidden));
+            return;
         }
+        openPptx(tmp);
     }
 
     // ------------------------------------------------------------ EPUB（v1.9）
@@ -655,51 +614,34 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private void openEpub(final File f) {
         final File out = new File(getCacheDir(),
                 "epub-" + Integer.toHexString(f.getAbsolutePath().hashCode()) + ".txt");
-        new Thread(new Runnable() {
+        loadInBackground("epub-load", new BackgroundLoad.Job<EpubLoader.Result>() {
             @Override
-            public void run() {
-                try {
-                    final EpubLoader.Result r = EpubLoader.load(f, out);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            epubToc = r.toc;
-                            if (r.title != null && !r.title.isEmpty()) fileNameView.setText(r.title);
-                            txtView.openFile(out);
-                            pageInfoView.setText("0%");
-                        }
-                    });
-                } catch (final Exception e) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            showUnsupported(getString(R.string.epub_failed,
-                                    String.valueOf(e.getMessage())));
-                        }
-                    });
-                }
+            public EpubLoader.Result run() throws Exception {
+                return EpubLoader.load(f, out);
             }
-        }, "epub-load").start();
+        }, new BackgroundLoad.Done<EpubLoader.Result>() {
+            @Override
+            public void run(EpubLoader.Result r) {
+                epubToc = r.toc;
+                if (r.title != null && !r.title.isEmpty()) fileNameView.setText(r.title);
+                txtView.openFile(out);
+                pageInfoView.setText("0%");
+            }
+        }, new BackgroundLoad.Done<Exception>() {
+            @Override
+            public void run(Exception e) {
+                showUnsupported(getString(R.string.epub_failed, String.valueOf(e.getMessage())));
+            }
+        });
     }
 
     private void openEpubUri(Uri uri) {
-        try {
-            File tmp = new File(getCacheDir(), "incoming.epub");
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) {
-                showUnsupported(getString(R.string.forbidden));
-                return;
-            }
-            FileOutputStream out = new FileOutputStream(tmp);
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            out.close();
-            openEpub(tmp);
-        } catch (Exception e) {
-            showUnsupported(getString(R.string.epub_failed, String.valueOf(e.getMessage())));
+        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.epub");
+        if (tmp == null) {
+            showUnsupported(getString(R.string.forbidden));
+            return;
         }
+        openEpub(tmp);
     }
 
     private void showToc() {
@@ -859,30 +801,24 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     /** docx 解析放后台线程，避免大文档卡住界面（v2.7.0 起只读：不做备份、不建编辑会话）。 */
     private void openDocx(final File f) {
-        new Thread(new Runnable() {
+        loadInBackground("docx-load", new BackgroundLoad.Job<DocxModel>() {
             @Override
-            public void run() {
-                try {
-                    final DocxModel model = DocxLoader.load(f);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            docxModel = model;
-                            docxView.setDocument(model);
-                        }
-                    });
-                } catch (final Exception e) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            docxModel = null;
-                            docxView.setError(getString(R.string.docx_failed,
-                                    String.valueOf(e.getMessage())));
-                        }
-                    });
-                }
+            public DocxModel run() throws Exception {
+                return DocxLoader.load(f);
             }
-        }, "docx-load").start();
+        }, new BackgroundLoad.Done<DocxModel>() {
+            @Override
+            public void run(DocxModel model) {
+                docxModel = model;
+                docxView.setDocument(model);
+            }
+        }, new BackgroundLoad.Done<Exception>() {
+            @Override
+            public void run(Exception e) {
+                docxModel = null;
+                docxView.setError(getString(R.string.docx_failed, String.valueOf(e.getMessage())));
+            }
+        });
     }
 
     // ------------------------------------------------------------ 复制（v2.7.0）
@@ -946,23 +882,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void openDocxUri(Uri uri) {
-        try {
-            File tmp = new File(getCacheDir(), "incoming.docx");
-            InputStream in = getContentResolver().openInputStream(uri);
-            if (in == null) {
-                showUnsupported(getString(R.string.forbidden));
-                return;
-            }
-            FileOutputStream out = new FileOutputStream(tmp);
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            out.close();
-            openDocx(tmp);
-        } catch (Exception e) {
-            docxView.setError(getString(R.string.docx_failed, String.valueOf(e.getMessage())));
+        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.docx");
+        if (tmp == null) {
+            docxView.setError(getString(R.string.forbidden));
+            return;
         }
+        openDocx(tmp);
     }
 
     private void updatePageInfo(int page0, int count) {

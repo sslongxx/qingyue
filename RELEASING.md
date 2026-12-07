@@ -42,6 +42,15 @@ bash build.sh
 KS=/path/to/my.jks KS_PASS='...' KS_ALIAS=pdfviewer bash build.sh
 ```
 
+拿到的 keystore 不是本工程生成的时候，还有两个变量能救场（v2.8.2 加的）：
+
+- `KS_ALIAS`：别名记不清可以随便填，脚本会看库里有几个私钥条目——只有一个就自动采用并打印出来，
+  多个才报错并列出所有别名；
+- `KS_KEY_PASS`：老式 JKS 允许「库密码」和「私钥密码」不同，私钥密码单独用它传（默认沿用库密码）。
+
+签名失败时脚本只打印一句真正的原因（如 `UnrecoverableKeyException: Cannot recover key`），
+不再糊一脸堆栈。
+
 只想编译、不签名（CI 检查、调试）：
 
 ```bash
@@ -76,11 +85,25 @@ apksigner verify --print-certs pdfviewer-vX.Y.apk
 
 证书指纹应当和每个 Release 说明里公布的一致，并且历次版本都相同。
 
-当前这台机器上的密钥指纹（示例，发布时以实际为准）：
+当前正式使用的密钥（**每次发版都要核对这个值**）：
 
 ```
+别名：        pdfviewer
+格式：        PKCS12
+有效期至：    2054-02-25
 证书 SHA-256: 85ba51e8847cacfd5c2b72d56bb81bfe4909486a0dcb86e55547a96116ee89f4
 ```
+
+这把密钥放在 `keystore/pdfviewer.jks`，密码在同目录 `pass.txt`（两者都在 `.gitignore` 里）。
+`build.sh` 会优先用它；签名完成后务必再跑一次核对：
+
+```sh
+apksigner verify --print-certs dist/qingyue-vX.Y.apk | grep "SHA-256 digest"
+```
+
+> **血泪教训（NOTES 坑 80）**：找不到 keystore 时 `build.sh` 会**自动生成一把新密钥**照常签名，
+> 包能构建、能验证通过，但装到手机上报「签名不一致」。如果在干净环境里构建，
+> 一定要先确认 `keystore/pdfviewer.jks` 存在、指纹等于上面那串，再出包。
 
 ## 关于 GitHub Actions
 

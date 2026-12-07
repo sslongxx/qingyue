@@ -241,10 +241,10 @@ public final class DocxModel {
             case FMT_BULLET:
                 return "\u2022";
             case FMT_LOWER_LETTER:
-                s = String.valueOf((char) ('a' + (index % 26)));
+                s = String.valueOf((char) ('a' + letterOffset(index)));
                 break;
             case FMT_UPPER_LETTER:
-                s = String.valueOf((char) ('A' + (index % 26)));
+                s = String.valueOf((char) ('A' + letterOffset(index)));
                 break;
             case FMT_LOWER_ROMAN:
                 s = roman(index).toLowerCase(Locale.ROOT);
@@ -261,6 +261,19 @@ public final class DocxModel {
         }
         if (lvlText == null || lvlText.isEmpty()) return s + ".";
         return lvlText.replace("%1", s).replace("%2", s);
+    }
+
+    /**
+     * 字母编号的偏移量：第 1 项是 a/A（偏移 0），第 2 项是 b/B，第 26 项是 z/Z（偏移 25）。
+     *
+     * v2.8.2 修的 bug：以前写的是 {@code 'a' + (index % 26)}，编号是从 1 开始的，
+     * 于是第 1 项算成 'b'、第 26 项绕回 'a'，整个字母序列错位一格。
+     * 正确做法是先把编号减 1 再取模。用 {@link Math#floorMod(int, int)} 而不是 {@code %}，
+     * 是为了在编号异常（0 或负数，某些文档 start 写错）时也得到非负偏移，不会画出
+     * 'a' 之前的字符（` 等）。Math.floorMod 自 API 24 起可用，低于本工程 minSdk 26。
+     */
+    private static int letterOffset(int index) {
+        return Math.floorMod(index - 1, 26);
     }
 
     private static String roman(int n) {
