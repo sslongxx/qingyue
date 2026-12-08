@@ -165,14 +165,17 @@ fi
 # 如果只有一个，就用它（并在日志里说出来），省得为一个名字反复试。
 #
 # 三个细节：
-#   · LANG=C 让 keytool 说英文，否则 zh_CN 下「私钥条目」的措辞匹配不上；
+#   · 用 JVM 参数（-J-Duser.language=en）让 keytool 说英文，**不要用 LANG=C**：
+#     LANG=C 会让 JVM 用 ASCII 处理文件名，keystore 放在中文目录里时路径会变成
+#     `??????2.8.2???`，keytool 直接报 "Keystore file does not exist"（v2.8.2 踩过）；
 #   · 比较时转小写，因为 JKS 的别名大小写不敏感，`keytool -list` 还会把 keyA 显示成 keya；
 #   · **绝不能把 keytool 直接接进 `grep -q`**。开了 `set -o pipefail` 时，grep 命中即退出，
 #     keytool/sed 会收到 SIGPIPE(141)，整条管道被判失败——别名明明存在也会走进兜底分支；
 #     随后的 `$(... | head -2)` 同样返回非零，`set -e` 直接让脚本**静默退出**（没有报错）。
-#     所以先把结果落到变量，再用纯 bash 比较（v2.8.2 踩过一次，非确定性，看运气）。
+#     所以先把结果落到变量，再用纯 bash 比较。
 list_aliases() {
-  LANG=C keytool -list -keystore "$KS" -storepass "$KS_PASS" 2>/dev/null \
+  keytool -J-Duser.language=en -J-Duser.country=US \
+    -list -keystore "$KS" -storepass "$KS_PASS" 2>/dev/null \
     | sed -n 's/^\([^,]*\),.*PrivateKeyEntry.*$/\1/p'
 }
 

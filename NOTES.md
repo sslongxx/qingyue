@@ -934,6 +934,21 @@ while IFS= read -r line; do ... done <<< "$ALIASES"
 **规矩**：这个脚本里凡是 `外部命令 | head` / `| grep -q` 的写法都不安全，
 上线前连跑三次 `bash build.sh` 看是否都 `exit=0`——一次成功说明不了问题。
 
+**同一个函数里还埋着第二颗雷：别用 `LANG=C` 让 keytool 说英文。**
+`LANG=C` 会把 JVM 的文件名编码压成 ASCII，keystore 一旦放在中文目录里，
+路径直接被转成 `??????2.8.2????????????`，keytool 报
+`Keystore file does not exist`——而 `2>/dev/null` 把这个错误吞掉了，
+表现出来就是「读不出私钥条目，密码可能不对」，方向完全跑偏。
+
+正确做法是用 JVM 参数只切消息语言，不动 locale：
+
+```sh
+keytool -J-Duser.language=en -J-Duser.country=US -list -keystore "$KS" -storepass "$KS_PASS"
+```
+
+这个坑只有把源码包装进**中文名文件夹**（比如「轻阅2.8.2源代码包」）再解压构建时才会暴露，
+英文路径下一切正常，所以尤其容易漏测。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
