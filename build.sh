@@ -163,20 +163,43 @@ fi
 # 别名兜底：外来 keystore 的别名往往不叫 pdfviewer，而 alias 记错只会得到一句
 # 「No key with alias ... found」的报错。这里先看一眼库里有几个私钥条目：
 # 如果只有一个，就用它（并在日志里说出来），省得为一个名字反复试。
-# 两处细节：LANG=C 让 keytool 说英文，否则 zh_CN 下「私钥条目」的措辞匹配不上；
-# 比较时转小写，因为 JKS 的别名大小写不敏感，`keytool -list` 还会把 keyA 显示成 keya。
+#
+# 三个细节：
+#   · LANG=C 让 keytool 说英文，否则 zh_CN 下「私钥条目」的措辞匹配不上；
+#   · 比较时转小写，因为 JKS 的别名大小写不敏感，`keytool -list` 还会把 keyA 显示成 keya；
+#   · **绝不能把 keytool 直接接进 `grep -q`**。开了 `set -o pipefail` 时，grep 命中即退出，
+#     keytool/sed 会收到 SIGPIPE(141)，整条管道被判失败——别名明明存在也会走进兜底分支；
+#     随后的 `$(... | head -2)` 同样返回非零，`set -e` 直接让脚本**静默退出**（没有报错）。
+#     所以先把结果落到变量，再用纯 bash 比较（v2.8.2 踩过一次，非确定性，看运气）。
 list_aliases() {
   LANG=C keytool -list -keystore "$KS" -storepass "$KS_PASS" 2>/dev/null \
     | sed -n 's/^\([^,]*\),.*PrivateKeyEntry.*$/\1/p'
 }
-if ! list_aliases | tr 'A-Z' 'a-z' | grep -qx "$(printf '%s' "$KS_ALIAS" | tr 'A-Z' 'a-z')"; then
-  ONLY_ALIAS="$(list_aliases | head -2)"
-  if [ -n "$ONLY_ALIAS" ] && [ "$(printf '%s\n' "$ONLY_ALIAS" | wc -l)" -eq 1 ]; then
-    echo "    密钥库里只有别名「$ONLY_ALIAS」，改用它（原定 $KS_ALIAS）"
-    KS_ALIAS="$ONLY_ALIAS"
+
+ALIASES="$(list_aliases)" || ALIASES=""
+NEED_LC="$(printf '%s' "$KS_ALIAS" | tr 'A-Z' 'a-z')"
+ALIAS_FOUND=0
+while IFS= read -r _alias_line; do
+  [ -n "$_alias_line" ] || continue
+  if [ "$(printf '%s' "$_alias_line" | tr 'A-Z' 'a-z')" = "$NEED_LC" ]; then
+    ALIAS_FOUND=1
+    break
+  fi
+done <<< "$ALIASES"
+
+if [ "$ALIAS_FOUND" -eq 0 ]; then
+  ALIAS_COUNT="$(printf '%s\n' "$ALIASES" | grep -c . || true)"
+  if [ "$ALIAS_COUNT" -eq 1 ]; then
+    echo "    密钥库里只有别名「$ALIASES」，改用它（原定 $KS_ALIAS）"
+    KS_ALIAS="$ALIASES"
   else
-    echo "❌ 密钥库里找不到别名 $KS_ALIAS。库内私钥条目："
-    list_aliases | sed 's/^/    /'
+    echo "❌ 无法确认别名 $KS_ALIAS。"
+    if [ -z "$ALIASES" ]; then
+      echo "   也读不出库里的私钥条目——密码（KS_PASS）可能不对。"
+    else
+      echo "   库内私钥条目："
+      printf '%s\n' "$ALIASES" | sed 's/^/    /'
+    fi
     echo "   用 KS_ALIAS=<别名> 指定正确的名字"
     exit 1
   fi
@@ -199,11 +222,14 @@ if ! apksigner sign --ks "$KS" --ks-key-alias "$KS_ALIAS" \
 fi
 
 echo "==> 校验签名"
-apksigner verify --print-certs "$FINAL_APK" | head -6
+# 先收进变量再打印：apksigner 的输出有十来行，直接 `| head -6` 会让它在写完前收到 SIGPIPE，
+# `pipefail` 把整条管道判为失败，`set -e` 于是让构建在"签名已成功"之后报错退出。
+VERIFY_OUT="$(apksigner verify --print-certs "$FINAL_APK")"
+printf '%s\n' "$VERIFY_OUT" | head -6
 echo
 echo "签名密钥： $KS"
 echo "把这个证书指纹写进 Release 说明，方便用户核对下载的 APK："
-apksigner verify --print-certs "$FINAL_APK" | grep -i "SHA-256 digest" | head -1
+printf '%s\n' "$VERIFY_OUT" | grep -i "SHA-256 digest" | head -1
 echo
 
 # 产物名带版本号（pdfviewer-v1.8.apk），避免多版本并存时装错

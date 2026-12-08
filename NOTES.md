@@ -899,6 +899,41 @@ apksigner verify --min-sdk-version 21 --verbose dist/*.apk | grep "v1 scheme"   
 unzip -l dist/*.apk | grep META-INF             # .SF / .RSA / MANIFEST.MF 三个文件
 ```
 
+### 81. `set -o pipefail` 碰上 `grep -q` / `head`，构建会在签名那步静默退出
+
+**症状**：`build.sh` 打印完 `==> 6/6 apksigner（v1+v2+v3 签名）` 就直接退出，`exit 1`，
+**一句报错都没有**，`dist/` 里也没有新包。看起来像 apksigner 崩了，实际根本没执行到签名。
+
+**根因**：脚本开头是 `set -euo pipefail`。
+
+1. `keytool ... | tr ... | grep -qx "$alias"`——`grep -q` 命中第一行就退出，
+   上游 `keytool`/`sed` 还没写完，收到 **SIGPIPE(141)**；`pipefail` 取管道里最后一个非零退出码，
+   于是**整条管道被判为失败**，脚本以为"别名不存在"，走进兜底分支。
+2. 兜底里 `ONLY_ALIAS="$(list_aliases | head -2)"`——`head` 同样提前关闭管道，
+   命令替换返回非零，**赋值语句失败** → `set -e` 立刻终止，所以什么也没打印。
+3. 同类的第三处：`apksigner verify ... | head -6` 在**签名成功之后**才触发，
+   于是失败信息看起来像是签名出了问题。
+
+这是**非确定性**的：取决于上游命令是否已把输出写进管道缓冲区。同一份代码可能这次过、下次崩。
+v2.8.2 第一次构建 `exit=0` 纯属运气。
+
+**修法**（v2.8.2 已改）：
+
+```sh
+# ① 外部命令的输出先落到变量，再交给 head
+VERIFY_OUT="$(apksigner verify --print-certs "$APK")"
+printf '%s\n' "$VERIFY_OUT" | head -6
+
+# ② 不要把 keytool 直接接进 grep -q，用纯 bash 逐行比
+ALIASES="$(list_aliases)" || ALIASES=""
+while IFS= read -r line; do ... done <<< "$ALIASES"
+
+# ③ 需要计数用 grep -c（读完所有输入，不会提前退），不要用 grep -q
+```
+
+**规矩**：这个脚本里凡是 `外部命令 | head` / `| grep -q` 的写法都不安全，
+上线前连跑三次 `bash build.sh` 看是否都 `exit=0`——一次成功说明不了问题。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
