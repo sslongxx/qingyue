@@ -235,32 +235,78 @@ public final class DocxModel {
     }
 
     /** 生成列表标记文本。 */
-    public static String marker(int fmt, int index, String lvlText) {
-        String s;
+    /** 只渲染编号本身（十进制 / 字母 / 罗马 / 符号），不含 lvlText 模板。 */
+    public static String numberText(int fmt, int index) {
         switch (fmt) {
             case FMT_BULLET:
                 return "\u2022";
             case FMT_LOWER_LETTER:
-                s = String.valueOf((char) ('a' + letterOffset(index)));
-                break;
+                return String.valueOf((char) ('a' + letterOffset(index)));
             case FMT_UPPER_LETTER:
-                s = String.valueOf((char) ('A' + letterOffset(index)));
-                break;
+                return String.valueOf((char) ('A' + letterOffset(index)));
             case FMT_LOWER_ROMAN:
-                s = roman(index).toLowerCase(Locale.ROOT);
-                break;
+                return roman(index).toLowerCase(Locale.ROOT);
             case FMT_UPPER_ROMAN:
-                s = roman(index);
-                break;
+                return roman(index);
             case FMT_NONE:
                 return "";
             case FMT_DECIMAL:
             default:
-                s = String.valueOf(index);
-                break;
+                return String.valueOf(index);
         }
+    }
+
+    /**
+     * 单级编号的显示文本。只适用于「本级单独成号」的列表（模板里只有 %1）。
+     * 多级列表请用带 levels / values 的重载，否则 %2 会被填成本级编号。
+     */
+    public static String marker(int fmt, int index, String lvlText) {
+        return marker(fmt, index, lvlText, null, null);
+    }
+
+    /**
+     * 多级编号：lvlText 里的 {@code %1..%9} 按各自级别的编号与格式渲染。
+     *
+     * <p><b>v2.8.4 修的 bug</b>：以前只做 {@code replace("%1", s).replace("%2", s)}，
+     * 两个占位都填当前级的编号。二级列表模板 {@code "%1.%2."} 于是显示成 {@code "3.3."}
+     * （应为 {@code "1.3."}），三级更乱。Word 里用了「1.1」这类多级样式就能看到。</p>
+     *
+     * @param levels 各级定义（下标 0 = 第 1 级），可为 null（都按十进制）
+     * @param values 各级当前编号（下标 0 = 第 1 级；{@code <= 0} 表示该级还没出现过），可为 null
+     */
+    public static String marker(int fmt, int index, String lvlText,
+                                List<NumLevel> levels, int[] values) {
+        String s = numberText(fmt, index);
+        // 项目符号和「无编号」不走模板：模板里再套 %1 只会画出多余字符
+        if (fmt == FMT_BULLET || fmt == FMT_NONE) return s;
         if (lvlText == null || lvlText.isEmpty()) return s + ".";
-        return lvlText.replace("%1", s).replace("%2", s);
+        // 单遍扫描而不是连续 replace：replace("%1", …) 会顺带改掉 "%10" 的开头，
+        // 而且每替换一级都要重扫一遍整串。这里遇到 %1..%9 就整体吃掉。
+        StringBuilder out = new StringBuilder(lvlText.length() + 8);
+        for (int i = 0; i < lvlText.length(); i++) {
+            char c = lvlText.charAt(i);
+            if (c == '%' && i + 1 < lvlText.length()) {
+                char d = lvlText.charAt(i + 1);
+                if (d >= '1' && d <= '9') {
+                    int lv = d - '1';
+                    int v = (values != null && lv < values.length) ? values[lv] : 0;
+                    if (v > 0) {
+                        int f = FMT_DECIMAL;
+                        if (levels != null && lv < levels.size() && levels.get(lv) != null) {
+                            f = levels.get(lv).numFmt;
+                        }
+                        out.append(numberText(f, v));
+                    } else {
+                        // 该级还没有编号（文档结构异常）：退回当前级的值，至少不会留下 "%3" 字样
+                        out.append(s);
+                    }
+                    i++;            // 连后面的数字一起吃掉
+                    continue;
+                }
+            }
+            out.append(c);
+        }
+        return out.toString();
     }
 
     /**

@@ -9,9 +9,11 @@
 |---|---|---|
 | `MainActivity` | 文件列表、权限引导、系统「打开文件」 | |
 | `ReaderActivity` | 阅读界面的胶水：打开文档、顶栏按钮、复制弹窗 | 依赖下面所有；v2.8.2 把三类格式的分发与后台加载拆了出去 |
-| `IncomingFiles` | 外部 Uri → 缓存文件：复制、取显示名，负责关流 | 纯 IO，不碰界面（v2.8.2） |
+| `IncomingFiles` | 外部 Uri → 缓存文件：复制、取显示名，负责关流 | 纯 IO，不碰界面（v2.8.2）；v2.8.4 改为写 .part 再 rename |
 | `BackgroundLoad` | 「后台线程解析 → 回主线程」的模板，页面销毁后丢弃回调 | 不依赖 android.*，有探针（v2.8.2） |
 | `QuickSteps` | 顶栏快捷条的倍率/字号档位表与档位换算 | 纯函数，有探针（v2.8.2） |
+| `ZipPaths` | zip 内路径查找：URL 解码 / 前导斜杠 / 文件名兜底 | 纯 `java.util.zip`，有探针（v2.8.4） |
+| `Keys` | 文档标识的 64 位摘要（阅读位置键 / 缓存名） | 纯函数，有探针（v2.8.4） |
 | `ZoomScrollView` | 连续滚动 + 缩放 + 惯性的**唯一实现** | 被两个阅读视图继承 |
 | `PdfPageView` | PDF：渲染、位图缓存、页面排版 | 继承 `ZoomScrollView` |
 | `TxtView` | TXT：字号、绘制、与后台排版的胶水 | 继承 `ZoomScrollView` |
@@ -1136,6 +1138,116 @@ generation 丢掉，不会卡在「载入中」。
 **没有做的**：真机上的内存峰值与掉帧没有数据。`DocxRenderProbe` 只能在设备上跑，
 而这个环境没有设备。所以「打开快了多少、省了多少 MB」这一版只能说清机制，不能给数字。
 
+## 六点二十四、第四步：解析层再扫一遍（v2.8.4）
+
+前三步都在看「性能」，这一轮换了个角度：把解析层的**失败路径**逐条走了一遍。
+结论是这类代码最难被用户正确描述——他们说「这页是白的」「图片没了」「编号不对」，
+而不是「findEntry 没做 URL 解码」。
+
+### 82. `p:grpSp` 里没有 `p:spTree`，所以「组合」的内容整块消失
+
+`parseGroup` 的实现是「在组里找 spTree，找到就递归」。看着像通用写法，其实错了：
+
+```
+p:spTree      →  p:sp | p:pic | p:grpSp | p:graphicFrame     ← 顶层容器
+p:grpSp       →  p:sp | p:pic | p:grpSp | p:graphicFrame     ← 组的容器（没有 spTree）
+```
+
+组的子元素标签和顶层**完全一样**，只是没有 spTree 这一层。所以找 spTree 永远找不到，
+每个子元素都会落到 `else depth++` 被跳过。
+
+这类 bug 的可怕之处是「看起来在工作」：PPT 能打开、页数正确、标题也在（标题通常在组外），
+只是**组里的东西全空**。用户会以为是文件坏了。
+
+修法是让两个容器共用同一份分发，代价是一个 `nest` 参数。顺手加了 32 层上限——
+`grpSp` 嵌套 `grpSp` 是合法的，畸形文件可以嵌套几千层，把递归栈打爆成
+`StackOverflowError`，而 `Error` 不会被 `catch (Exception)` 接住，进程直接没。
+
+### 83. 「URL 里的路径」和「zip 里的名字」不是一回事
+
+四处独立代码（`EpubLoader.open` / `EpubLoader.readBytes` / `DocxLoader.open` /
+`DocxLoader.readEntry`）都写了同一段「精确 → 前导斜杠 → 按文件名扫」，**四份都没解码**。
+
+EPUB 规范里 `href` 是 URL，epubcheck 甚至要求非 ASCII 必须转义。所以
+`OEBPS/chapter%201.xhtml` 是**合法且常见**的写法，而 zip 里的条目名是 `OEBPS/chapter 1.xhtml`。
+`getEntry` 找不到 → 那一章解出空字符串 → 用户看到的是「翻到这章就没了」。
+
+修法抽成 `ZipPaths`，四层查找。两个容易踩的点：
+
+- **不能直接 `URLDecoder.decode`**：它是 form 的规则，会把 `+` 解成空格。
+  路径里的 `+` 就是加号，文件名 `a+b.txt` 会变成 `a b.txt` 而找不到。
+  先 `replace("+", "%2B")` 再解码。
+- **`%` 后面不一定是十六进制**：文件名真的可以叫 `100%.txt`，`URLDecoder` 会抛
+  `IllegalArgumentException`。必须 catch 后原样返回，不能让它冒泡成「打不开」。
+
+`ZipPathsProbe` 用真 zip（`ZipOutputStream` 现造）跑了 21 条，包括 `%20`、中文、
+前导斜杠、`+`、裸 `%`、`%2520`、兜底命中、不存在返回 null。做过红测试：
+临时禁用解码与兜底，第一条就报 `<null>`。
+
+### 84. 多级列表的 `%2` 被填成了当前级编号
+
+`lvlText` 是模板，`%1` 是第 1 级、`%2` 是第 2 级。原来的实现是：
+
+```java
+return lvlText.replace("%1", s).replace("%2", s);   // s 是当前级的编号
+```
+
+两个占位填同一个值。二级列表模板 `"%1.%2."`、当前二级第 3 项 → `3.3.`，应为 `1.3.`。
+三级 `"%1.%2.%3."` → `4.4.4.`，应为 `2.1.4.`。
+
+修法是把「各级当前值」和「各级格式」传进去。顺带把 `replace` 改成单遍扫描：
+`replace("%1", …)` 会命中 `"%10"` 的前两个字符，虽然规范里只有 `%1..%9`，
+但这种「模板替换」用扫描实现本来就更准确，也不用来回重扫整串。
+
+`Ctrl.counters` 里本来就有 `numId:ilvl → 当前值`，组装一个 `int[]` 就行。
+父级还没出现（文档结构异常）时不能留下 `%3` 字样，退回当前级的值。
+
+### 85. `setInput(in, "UTF-8")` 会覆盖 XML 声明
+
+`XmlPullParser.setInput(InputStream, String)` 的第二个参数是**强制编码**，
+传了就优先于文档里的 `<?xml encoding="..."?>`。`DocxLoader` 写死 `"UTF-8"`，
+而 EPUB 和 PPTX 两个加载器都是 `setInput(in, null)`（自动判断）。
+
+三处不一致就说明有一个是手滑。声明成 GBK / UTF-16 的 docx 不算常见，但确实存在
+（部分 WPS 版本、某些第三方导出库），表现是整篇中文乱码。
+
+### 86. 32 位哈希当持久化键，撞了就是串内容
+
+`Prefs` 的 `"page:" + Integer.toHexString(key.hashCode())`，以及 EPUB 缓存文件名
+`"epub-" + hex(hashCode) + ".txt"`。32 位，几百本书的碰撞概率约 n²/2³³。
+
+阅读位置撞了是「跳到别的书的页码」；EPUB 缓存撞了是**打开 A 书显示 B 书的内容**——
+这个没法用「小概率」说服自己，因为它不报错、不崩溃，用户只会觉得软件坏了。
+
+换成 FNV-1a 64（`Keys.digest`，16 位十六进制定长）。旧键仍然读一次，写入只写新键，
+升级后第一次打开不会把位置清零。`KeysProbe` 拿 `"Aa"` / `"BB"`（`hashCode` 都是 2112）
+做对照，再跑 10 万条路径确认零碰撞。
+
+### 87. 同一个「y 不单调」的坑，第二处
+
+v2.8.3 修绘制漏画时发现：表格一行里的多个单元格是逐个 `sink.add` 的，
+单元格 A 排完 y 已经很大，单元格 B 又从行首开始排。所以指令流的 y **不是全局单调**的，
+任何 `if (op.y > xxx) break` 都是错的。
+
+当时只改了 `onDrawContent`。这一轮发现 `paraIndexAt`（点击命中）也有同样的 break，
+后果是「点表格下方的段落，命中的是表格里某一段」。改成全表遍历，并且第二段循环
+（找最近的上一段）必须比较 `op.y` 取最大，不能取最后一条——不单调时「最后一条」
+不等于「最下面那条」。
+
+**教训**：修完一个「假设不成立」的 bug，要 grep 一遍这个假设还在哪些地方用着。
+
+### 这一轮的验证边界
+
+- `run_pure.sh` 现在 7 组：EpubTextDiff / TxtDecode / ImageScale / DocTypes /
+  DocxMarker / ZipPaths / Keys，全绿；
+- `ZipPathsProbe`、`DocxMarkerProbe` 的多级用例都做了红测试（退回旧实现 → 精确报错）；
+- 全量编译（主源码 + 41 个探针 + R）通过；
+- **PPTX 的组合修复没有探针**：`PptxLoader` 依赖 `android.util.Xml`，JVM 上是 stub。
+  只能提供样本 `build/bench-samples/pptx-grouped.pptx`（组内 2 段文字，已用 python
+  断言「组里没有 spTree」），真机跑
+  `run_probe.sh com.QingYue.viewer.probe.PptxProbe /sdcard/bench-samples/pptx-grouped.pptx out`
+  应看到「第 1 页 组标题 / 组内第一段 / 组内第二段 / 组外正文」四行。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
@@ -1206,18 +1318,20 @@ generation 丢掉，不会卡在「载入中」。
 
     每次递增 `versionCode` +1，并且和 `VERSION_NAME` 一起在 `build.sh` 与
     `AndroidManifest.xml` **两处**同步（见坑 66）。删功能按"功能变化"算，走第二位。
-20. **四个不依赖 android.* 的探针，在普通 JDK 上就能跑**（不需要 app_process、不需要真机）：
+20. **不依赖 android.\* 的探针，在普通 JDK 上就能跑**（不需要 app_process、不需要真机）：
 
     | 探针 | 什么时候跑 | 钉住什么 |
     |---|---|---|
-    | `DocxMarkerProbe` | 改列表编号（`DocxModel.marker`） | 字母/罗马/小数编号，14 项 |
+    | `DocxMarkerProbe` | 改列表编号（`DocxModel.marker`） | 字母/罗马/小数/多级 `%1.%2.`，23 项 |
     | `EpubTextPureProbe` | 改 HTML 抽取或实体解码（`EpubLoader`） | 去标签/换行/实体规则，21 项 |
     | `QuickStepsProbe` | 改快捷条档位表（`QuickSteps`） | 档位范围、最近档位、越界夹取 |
     | `BackgroundLoadProbe` | 改后台加载模板（`BackgroundLoad`） | 成功/失败/页面销毁/返回 null |
     | `ImageScaleProbe` | 改图片采样（`ImageScale`） | 8 个具体值 + 120 组边界，含超大数溢出 |
     | `TxtDecodeProbe` / `EpubTextDiffProbe` | 改 TXT 分块解码 / EPUB 清洗 | 逐块、逐字节比对（见六点二十二） |
+    | `ZipPathsProbe` | 改任何「按路径在 zip 里找条目」 | `%20` / 中文 / 前导斜杠 / `+` / 裸 `%` / 兜底，21 项（v2.8.4） |
+    | `KeysProbe` | 改阅读位置键或缓存文件名 | 稳定性、定长、`Aa`/`BB` 不撞、10 万条无碰撞（v2.8.4） |
 
-    最省事的是直接跑回归脚本（会自己编译并跑上面几组纯逻辑探针）：
+    最省事的是直接跑回归脚本（会自己编译并跑上面全部纯逻辑探针）：
 
     ```sh
     bash tools/bench/run_pure.sh            # 末行应全是 *_RESULT=OK
@@ -1228,9 +1342,9 @@ generation 丢掉，不会卡在「载入中」。
     ```sh
     J=build/probe-jvm && mkdir -p $J && JAR=$HOME/android-sdk/platforms/android-34/android.jar
     javac -encoding UTF-8 -source 8 -target 8 -nowarn -bootclasspath $JAR -d $J \
-      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding,ImageScale}.java \
-      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe,ImageScaleProbe}.java
-    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe ImageScaleProbe; do
+      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding,ImageScale,ZipPaths,Keys}.java \
+      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe,ImageScaleProbe,ZipPathsProbe,KeysProbe}.java
+    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe ImageScaleProbe ZipPathsProbe KeysProbe; do
       java -cp $J:$JAR com.QingYue.viewer.probe.$p | tail -1
     done
     ```
@@ -1242,6 +1356,8 @@ generation 丢掉，不会卡在「载入中」。
 | 项 | 说明 |
 |---|---|
 | 设备侧基线还没跑过 | `tools/probe/BenchProbe.java` 只做了编译验证（含全量探针 + 主源码一起 javac），没有 Android 环境所以没跑出真机数字。第一次在有设备的机器上跑 `run_probe.sh` 时要把结果补进六点二十一的表。 |
+| PPTX 组合修复没有自动回归 | `PptxLoader` 依赖 `android.util.Xml`，JVM 上是 stub，写不了纯 JVM 探针。样本已备好（`build/bench-samples/pptx-grouped.pptx`，组内 2 段文字），真机跑一次 `PptxProbe` 即可确认。同理，`DocxLoader` 的多级编号组装（`nextMarker` 取 `values` 那几行）也只在纯函数层钉住了 `marker`，端到端没有跑过。 |
+| `PptxLoader` 的 7 个 `while (depth > 0)` 只加了一半的 END_DOCUMENT 保护 | `walkShapes` 加了，`parseShape` / `parseParagraph` / `parseRun` 等还没加。KXmlParser 在文档截断时会抛 `XmlPullParserException`（不是死循环），所以目前不会卡住，但换成别的解析器就不一定。 |
 | `htmlToText` 仍是 10 遍全串扫描 | 六点二十二证明了"合并成复杂 alternation"更慢，正确解法是单遍状态机（一次遍历完成标签删除/替换 + 实体 + 空白归一），估计 2~3 倍。但边界多（属性里的 `>`、自闭合、注释、script 内容），必须有真机回归再动。 |
 | docx 图片是「画到才解」的同步解码 | 六点二十三：首次滚到一张没显示过的图，那一帧要现场解码（几十毫秒），预取只提前一屏、每帧两张，fling 特别快时仍可能先见空白。真机上若明显，改成单线程解码 + 优先级队列（当前视口 > 下一屏 > 其余）。 |
 | `ImageScale` 的 2 倍余量是经验值 | 解码后长边落在 `(want, 2×want]`。想要更省内存可以收紧到 1.5 倍，但放大时的观感会变差；需要真机对比截图才能定。 |

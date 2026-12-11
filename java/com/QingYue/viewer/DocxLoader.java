@@ -40,6 +40,9 @@ public final class DocxLoader {
     private static final int F_AFTER = 4;
     private static final int F_INDENT = 8;
 
+    /** XML 递归下探的上限（drawing / 组合嵌套）。正常文档远小于这个数。 */
+    private static final int MAX_XML_DEPTH = 64;
+
     private interface Child {
         void on(XmlPullParser p, String name) throws Exception;
     }
@@ -116,13 +119,16 @@ public final class DocxLoader {
     private static XmlPullParser newParser(InputStream in) throws Exception {
         XmlPullParser p = Xml.newPullParser();
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
-        p.setInput(in, "UTF-8");
+        // 编码交给解析器自己判断（BOM + <?xml encoding=?>），不要硬编码 UTF-8。
+        // v2.8.4 修的 bug：以前这里写死 "UTF-8"，覆盖掉 XML 声明，凡是声明成
+        // GBK / UTF-16 的 docx（部分 WPS、第三方导出工具会这么存）整篇中文都是乱码。
+        // EpubLoader / PptxLoader 一直是传 null，只有这里漏了。
+        p.setInput(in, null);
         return p;
     }
 
     private static InputStream open(ZipFile zip, String name) throws IOException {
-        ZipEntry e = zip.getEntry(name);
-        if (e == null) e = zip.getEntry("/" + name);
+        ZipEntry e = ZipPaths.find(zip, name);
         return e == null ? null : zip.getInputStream(e);
     }
 
@@ -479,6 +485,7 @@ public final class DocxLoader {
         Integer cur = ctx.counters.get(key);
         int idx = (cur == null) ? lv.start : cur + 1;
         ctx.counters.put(key, idx);
+        // 更深的级别重新计数（Word 的行为：父级进一格，子级回到起始值）
         Iterator<Map.Entry<String, Integer>> it = ctx.counters.entrySet().iterator();
         while (it.hasNext()) {
             String k = it.next().getKey();
@@ -487,7 +494,14 @@ public final class DocxLoader {
                 if (l > ilvl) it.remove();
             }
         }
-        return DocxModel.marker(lv.numFmt, idx, lv.lvlText);
+        // 取各级当前值，交给 marker 填 %1..%9：多级列表的 "1.3." 靠这个才对
+        int[] values = new int[ilvl + 1];
+        for (int i = 0; i <= ilvl; i++) {
+            Integer v = ctx.counters.get(numId + ":" + i);
+            values[i] = v == null ? 0 : v;
+        }
+        return DocxModel.marker(lv.numFmt, idx, lv.lvlText,
+                ctx.m.numLevels.get(numId), values);
     }
 
     private static void readParaProps(XmlPullParser p, final DocxModel.Para para,
@@ -642,9 +656,25 @@ public final class DocxLoader {
         return r;
     }
 
-    /** 递归下探整个 drawing 子树找 wp:extent 与 a:blip（它们藏在 inline/anchor 里面）。 */
+    /**
+     * 递归下探整个 drawing 子树找 wp:extent 与 a:blip（它们藏在 inline/anchor 里面）。
+     *
+     * <p>递归深度设上限：正常 docx 的 drawing 嵌套不到 20 层，但畸形/恶意文件可以写出
+     * 上万层，StackOverflowError 是 {@link Error} 而不是 {@code Exception}，
+     * {@link #load} 的 {@code catch (Exception)} 接不住，整个进程会直接崩。
+     * 「坏文件给提示、不崩」是这个产品的底线，所以宁可放弃这张图。</p>
+     */
     private static void findDrawingBits(XmlPullParser p, final String[] embed, final int[] ext)
             throws Exception {
+        findDrawingBits(p, embed, ext, 0);
+    }
+
+    private static void findDrawingBits(XmlPullParser p, final String[] embed, final int[] ext,
+                                        final int nest) throws Exception {
+        if (nest > MAX_XML_DEPTH) {
+            skip(p);
+            return;
+        }
         walk(p, (pp, name) -> {
             if ("extent".equals(name)) {
                 ext[0] = parseInt(attr(pp, "cx"), 0);
@@ -656,7 +686,7 @@ public final class DocxLoader {
                 if (e != null) embed[0] = e;
                 skip(pp);
             } else {
-                findDrawingBits(pp, embed, ext);
+                findDrawingBits(pp, embed, ext, nest + 1);
             }
         });
     }
@@ -681,30 +711,8 @@ public final class DocxLoader {
     }
 
     private static byte[] readEntry(ZipFile zip, String path) throws IOException {
-        ZipEntry e = zip.getEntry(path);
-        if (e == null) e = zip.getEntry("/" + path);
-        if (e == null) {
-            String base = path.substring(path.lastIndexOf('/') + 1);
-            Enumeration<? extends ZipEntry> en = zip.entries();
-            while (en.hasMoreElements()) {
-                ZipEntry x = en.nextElement();
-                if (x.getName().endsWith("/" + base) || x.getName().equals(base)) {
-                    e = x;
-                    break;
-                }
-            }
-        }
-        if (e == null) return null;
-        InputStream in = zip.getInputStream(e);
-        try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream(16384);
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            return bos.toByteArray();
-        } finally {
-            in.close();
-        }
+        // 关系文件里的 Target 是 URL，图片名可能是 "image%201.png"
+        return ZipPaths.readBytes(zip, path);
     }
 
     private static DocxModel.Table parseTable(Ctx ctx, XmlPullParser p) throws Exception {

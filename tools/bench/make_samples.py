@@ -103,6 +103,91 @@ def docx(out):
     print("%9d B  docx-heavy.docx (3000 段 + 20x6 表格)" % os.path.getsize(path))
 
 
+def pptx(out):
+    """
+    最小的 PPTX，专门用来钉住「组合（grpSp）里的内容」这条路。
+
+    PowerPoint / WPS 里把几个元素「组合」一下是极常见的操作，而
+    p:grpSp 的子元素直接就是 p:sp / p:pic / p:grpSp，**没有** p:spTree。
+    v2.8.4 之前的 parseGroup 在组里找 spTree，找不到就把整组跳过，
+    用户看到的是一页只剩标题、正文全空。
+
+    预期解析结果（真机跑 PptxProbe 时应看到）：
+      第 1 页 组标题 / 组内第一段 / 组内第二段 / 组外正文
+    """
+    P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+    A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+    def sp(pid, text, title=False):
+        ph = '<p:nvPr><p:ph type="title"/></p:nvPr>' if title else "<p:nvPr/>"
+        return (
+            '<p:sp><p:nvSpPr><p:cNvPr id="%d" name="S%d"/><p:cNvSpPr/>%s</p:nvSpPr>'
+            '<p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>%s</a:t></a:r></a:p></p:txBody></p:sp>'
+            % (pid, pid, ph, text)
+        )
+
+    group = (
+        '<p:grpSp><p:nvGrpSpPr><p:cNvPr id="2" name="Group 1"/>'
+        '<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>'
+        + sp(3, "组内第一段")
+        + sp(4, "组内第二段")
+        + '</p:grpSp>'
+    )
+    slide = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<p:sld %s %s %s><p:cSld><p:spTree>'
+        '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+        '<p:grpSpPr/>%s%s%s</p:spTree></p:cSld></p:sld>'
+        % (P, A, R, sp(5, "组标题", title=True), group, sp(6, "组外正文"))
+    )
+
+    # 自检：组里必须没有 spTree —— 这正是旧实现「按 spTree 找子元素」跳空整组的原因
+    inner = slide.split("<p:grpSp>", 1)[1].split("</p:grpSp>", 1)[0]
+    assert "spTree" not in inner, "样本不合法：grpSp 里不该有 spTree"
+    assert "组内第一段" in inner and "组内第二段" in inner
+
+    presentation = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<p:presentation %s %s %s><p:sldIdLst><p:sldId id="256" r:id="rId1"/>'
+        '</p:sldIdLst></p:presentation>' % (P, A, R)
+    )
+    pres_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+        'Target="slides/slide1.xml"/></Relationships>'
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" '
+        'ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/ppt/presentation.xml" ContentType="application/'
+        'vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+        '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/'
+        'vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>'
+    )
+    root_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="ppt/presentation.xml"/></Relationships>'
+    )
+
+    path = os.path.join(out, "pptx-grouped.pptx")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", types)
+        z.writestr("_rels/.rels", root_rels)
+        z.writestr("ppt/presentation.xml", presentation)
+        z.writestr("ppt/_rels/presentation.xml.rels", pres_rels)
+        z.writestr("ppt/slides/slide1.xml", slide)
+    print("%9d B  pptx-grouped.pptx (grpSp 组合里 2 段文字)" % os.path.getsize(path))
+
+
 def pdf(out):
     m = load_tool("make_test_pdf")
     write(os.path.join(out, "pdf-50.pdf"), m.build(50))
@@ -131,6 +216,7 @@ def main():
     txt(out)
     epub(out)
     docx(out)
+    pptx(out)
     pdf(out)
     broken(out)
     print("\n样本目录:", os.path.abspath(out))

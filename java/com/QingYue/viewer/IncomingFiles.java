@@ -40,7 +40,12 @@ public final class IncomingFiles {
             if (in == null) return null;
             File tmp = new File(cacheDir, cacheName);
             // 注意：输入流由本方法的 finally 统一关闭，输出流在 streamToFile 内关闭。
-            return streamToFile(in, tmp) ? tmp : null;
+            if (!streamToFile(in, tmp)) {
+                // 写了一半的文件不要留在缓存里：既占空间，又可能被下次同名复制误当成完整文件
+                deleteQuietly(tmp);
+                return null;
+            }
+            return tmp;
         } catch (Exception e) {
             return null;
         } finally {
@@ -51,22 +56,42 @@ public final class IncomingFiles {
     /**
      * 把输入流写进目标文件（覆盖写）。输出流一定被关闭，输入流的关闭交给调用方。
      *
+     * <p>循环条件用 {@code != -1} 而不是 {@code > 0}：{@code InputStream.read} 允许返回 0
+     * （非阻塞源、某些 provider 的包装流就会），按 {@code > 0} 判断会把它当成读完，
+     * 文件被静默截断却返回 {@code true}，用户拿到的是一个坏掉的副本。</p>
+     *
+     * <p>先写 {@code 目标.part} 再改名，不直接往目标文件里灌。缓存名是固定的
+     * （{@code incoming.pdf} 等），分屏 / 多任务时另一个 ReaderActivity 可能正拿着
+     * 同名文件在解析；直接覆盖会把它的内容**当场改掉**，而 rename 之后旧句柄仍然
+     * 指向旧 inode（Linux 语义），对面读的还是一份完整的旧文档。</p>
+     *
      * @return 完整写完返回 true；中途任何异常都返回 false（此时文件可能不完整，调用方应弃用）。
      */
     public static boolean streamToFile(InputStream in, File out) {
         if (in == null || out == null) return false;
+        File part = new File(out.getPath() + ".part");
         OutputStream os = null;
         try {
-            os = new FileOutputStream(out);
+            os = new FileOutputStream(part);
             byte[] buf = new byte[65536];
             int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
             os.flush();
+            closeQuietly(os);          // 改名之前必须先关，Windows 上开着的文件不能 rename
+            os = null;
+            if (!part.renameTo(out)) {
+                // 极少数实现 rename 会失败（目标存在且文件系统不支持覆盖改名）：退回直接替换
+                deleteQuietly(out);
+                if (!part.renameTo(out)) {
+                    deleteQuietly(part);
+                    return false;
+                }
+            }
             return true;
         } catch (Exception e) {
-            return false;
-        } finally {
             closeQuietly(os);
+            deleteQuietly(part);
+            return false;
         }
     }
 
@@ -105,6 +130,16 @@ public final class IncomingFiles {
         if (c != null) {
             try {
                 c.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static void deleteQuietly(File f) {
+        if (f != null) {
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
             } catch (Exception ignored) {
             }
         }

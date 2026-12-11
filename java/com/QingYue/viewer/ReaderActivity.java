@@ -612,8 +612,10 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     /** 解析 EPUB 到缓存 txt，再用 TXT 视图显示（分块读取、字号、夜间都复用）。 */
     private void openEpub(final File f) {
+        // 缓存名用 64 位摘要而不是 hashCode：hashCode 撞了会「打开 A 书读到 B 书」，
+        // 而且这里一旦撞车是直接显示错内容，比位置错更严重。
         final File out = new File(getCacheDir(),
-                "epub-" + Integer.toHexString(f.getAbsolutePath().hashCode()) + ".txt");
+                "epub-" + Keys.digest(f.getAbsolutePath()) + ".txt");
         loadInBackground("epub-load", new BackgroundLoad.Job<EpubLoader.Result>() {
             @Override
             public EpubLoader.Result run() throws Exception {

@@ -30,9 +30,6 @@ public final class Prefs {
         sp.edit().putInt("nightMode", mode).putBoolean("dark", mode != 0).apply();
     }
 
-    /** 适应方式：0 适应宽度 / 1 适应整页。 */
-
-
     /** 阅读时屏幕常亮（默认开）。 */
     public boolean keepScreenOn() {
         return sp.getBoolean("keepScreenOn", true);
@@ -59,22 +56,35 @@ public final class Prefs {
         sp.edit().putFloat("txtFontSize", sp_).apply();
     }
 
-    /** 某份 PDF 上次的放大倍率（0.5–4，默认 1.0）。按文件路径/URI 分开存。 */
+    /**
+     * 某份 PDF 上次的放大倍率（默认 1.0）。按文件路径/URI 分开存。
+     *
+     * <p>键名从「{@code Integer.toHexString(hashCode)}」换成 64 位摘要（{@link Keys}）：
+     * 原来的 32 位哈希撞了会让两份文档共用同一个倍率/页码，表现为「打开这本书，
+     * 位置跳到另一本书的页」。旧键仍然读一次，升级后的第一下不至于把位置清零文字。</p>
+     */
     public float pdfZoom(String key) {
         if (key == null || key.isEmpty()) return 1f;
+        String d = Keys.digest(key);
+        if (sp.contains("zoom2:" + d)) return sp.getFloat("zoom2:" + d, 1f);
         return sp.getFloat("zoom:" + Integer.toHexString(key.hashCode()), 1f);
     }
 
     public void setPdfZoom(String key, float zoom) {
         if (key == null || key.isEmpty()) return;
-        sp.edit().putFloat("zoom:" + Integer.toHexString(key.hashCode()), zoom).apply();
+        sp.edit().putFloat("zoom2:" + Keys.digest(key), zoom).apply();
     }
 
     public int lastPage(String key) {
+        if (key == null || key.isEmpty()) return 0;
+        String d = Keys.digest(key);
+        if (sp.contains("page2:" + d)) return sp.getInt("page2:" + d, 0);
+        // 旧版键：只在第一次打开时用一次，之后就写新键了
         return sp.getInt("page:" + Integer.toHexString(key.hashCode()), 0);
     }
 
     public void setLastPage(String key, int page) {
-        sp.edit().putInt("page:" + Integer.toHexString(key.hashCode()), page).apply();
+        if (key == null || key.isEmpty()) return;
+        sp.edit().putInt("page2:" + Keys.digest(key), page).apply();
     }
 }

@@ -179,20 +179,33 @@ public class DocxView extends ZoomScrollView {
         return true;
     }
 
-    /** 命中测试：内容坐标落在哪一段。 */
+    /**
+     * 命中测试：内容坐标落在哪一段。
+     *
+     * <p>必须全表遍历，不能「op.y > contentY 就 break」。指令流的 y **不是全局单调**的：
+     * 表格一行里的多个单元格是逐个追加的，单元格 A 排完 y 已经很大，单元格 B 又从
+     * 行首开始排。提前结束会漏掉同行后面的单元格，点在表格下方时命中错误的段落
+     * （v2.8.3 修绘制漏画时踩过同一个坑，这里是第二处）。</p>
+     *
+     * <p>成本：几万条指令 × 一次点击，可以接受；点击不是逐帧操作。</p>
+     */
     private int paraIndexAt(float contentY) {
         for (int i = 0; i < ops.size(); i++) {
             Op op = ops.get(i);
             if (op.paraIndex < 0) continue;
             if (contentY >= op.y && contentY <= op.y + op.h) return op.paraIndex;
-            if (op.y > contentY) break;
         }
+        // 没点中任何一段：退回「最接近的上一段」。同样不能取最后一条，
+        // 得比较 op.y 找出真正最靠下的那一段。
         int best = -1;
+        float bestY = -Float.MAX_VALUE;
         for (int i = 0; i < ops.size(); i++) {
             Op op = ops.get(i);
             if (op.paraIndex < 0) continue;
-            if (op.y <= contentY) best = op.paraIndex;
-            else break;
+            if (op.y <= contentY && op.y > bestY) {
+                bestY = op.y;
+                best = op.paraIndex;
+            }
         }
         return best;
     }

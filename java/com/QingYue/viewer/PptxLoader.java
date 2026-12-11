@@ -38,6 +38,8 @@ public final class PptxLoader {
     private static final int MAX_IMAGES = 40;
     /** 图片原始字节总量上限。 */
     private static final int MAX_IMG_TOTAL = 16 * 1024 * 1024;
+    /** 组合（grpSp）嵌套上限：正常 PPT 不会超过 10 层，超了按畸形文件处理，避免递归打爆栈。 */
+    private static final int MAX_GROUP_DEPTH = 32;
 
     private PptxLoader() {
     }
@@ -186,9 +188,30 @@ public final class PptxLoader {
     private static void parseTree(XmlPullParser p, Map<String, String> rels,
                                   List<DocxModel.Block> out, Ctx ctx, String[] title)
             throws Exception {
+        walkShapes(p, rels, out, ctx, title, 0);
+    }
+
+    /**
+     * 遍历一个形状容器：{@code p:spTree} 与 {@code p:grpSp} 的子元素是同一套标签，
+     * 所以共用这一份分发。
+     *
+     * <p><b>v2.8.4 修的 bug</b>：以前 {@code parseGroup} 在这个循环里找 {@code spTree}，
+     * 但 {@code p:grpSp} 内部根本没有 {@code spTree}（直接就是 {@code sp} / {@code pic} /
+     * {@code grpSp} / {@code graphicFrame}），于是每个子元素都落到 {@code depth++} 被整段跳过。
+     * 结果是只要 PPT 里用过「组合」——把标题和副标题组合、把图标组合，都是极常见的操作——
+     * 组里的文字、图片、表格就全都不显示，用户看到的是一页空白。</p>
+     *
+     * @param nest 组合嵌套层数；超过 {@link #MAX_GROUP_DEPTH} 直接跳过该组，
+     *             防止畸形文件用几千层 grpSp 把递归栈打爆（StackOverflowError 是 Error，
+     *             调用方的 catch (Exception) 接不住，会直接崩掉进程）
+     */
+    private static void walkShapes(XmlPullParser p, Map<String, String> rels,
+                                   List<DocxModel.Block> out, Ctx ctx, String[] title, int nest)
+            throws Exception {
         int depth = 1;
         while (depth > 0) {
             int ev = p.next();
+            if (ev == XmlPullParser.END_DOCUMENT) return;   // 截断的 XML：别空转
             if (ev == XmlPullParser.START_TAG) {
                 String name = p.getName();
                 if ("sp".equals(name)) {
@@ -196,7 +219,8 @@ public final class PptxLoader {
                 } else if ("pic".equals(name)) {
                     parsePicture(p, rels, out, ctx);
                 } else if ("grpSp".equals(name)) {
-                    parseGroup(p, rels, out, ctx, title);
+                    if (nest >= MAX_GROUP_DEPTH) skipSubtree(p);
+                    else walkShapes(p, rels, out, ctx, title, nest + 1);
                 } else if ("graphicFrame".equals(name)) {
                     parseFrame(p, out);
                 } else {
@@ -208,22 +232,14 @@ public final class PptxLoader {
         }
     }
 
-    private static void parseGroup(XmlPullParser p, Map<String, String> rels,
-                                   List<DocxModel.Block> out, Ctx ctx, String[] title)
-            throws Exception {
+    /** 跳过当前元素整棵子树（游标进入时停在它自己的 START_TAG 上）。 */
+    private static void skipSubtree(XmlPullParser p) throws Exception {
         int depth = 1;
         while (depth > 0) {
             int ev = p.next();
-            if (ev == XmlPullParser.START_TAG) {
-                String name = p.getName();
-                if ("spTree".equals(name)) {
-                    parseTree(p, rels, out, ctx, title);
-                } else {
-                    depth++;
-                }
-            } else if (ev == XmlPullParser.END_TAG) {
-                depth--;
-            }
+            if (ev == XmlPullParser.START_TAG) depth++;
+            else if (ev == XmlPullParser.END_TAG) depth--;
+            else if (ev == XmlPullParser.END_DOCUMENT) return;
         }
     }
 
@@ -240,7 +256,10 @@ public final class PptxLoader {
                     phType = p.getAttributeValue(null, "type");
                     depth++;
                 } else if ("txBody".equals(name)) {
-                    boolean isTitle = phType != null && phType.contains("title");
+                    // 占位符 type 的取值是 title / ctrTitle / subTitle / body / obj / dt …，
+                    // 只有前两个算标题。以前用 contains("title") 判断，subTitle 靠大小写侥幸躲过，
+                    // 换一个写成 "sub-title" 的模板就会把副标题当标题吃掉，这里改成精确匹配。
+                    boolean isTitle = "title".equals(phType) || "ctrTitle".equals(phType);
                     List<DocxModel.Para> paras = parseTxBody(p);
                     for (DocxModel.Para para : paras) {
                         if (isTitle) {
@@ -613,9 +632,11 @@ public final class PptxLoader {
     static long imagePixels(byte[] d) {
         try {
             if (d.length > 24 && (d[0] & 0xFF) == 0x89 && d[1] == 'P' && d[2] == 'N' && d[3] == 'G') {
-                long w = ((d[16] & 0xFF) << 24) | ((d[17] & 0xFF) << 16)
+                // 高位先转 long 再移位：int 左移 24 位会被当成负数、再符号扩展成 long，
+                // 宽度超过 2^31 时算出来是负的（超大图会绕过「过大就省略」的判断）
+                long w = ((long) (d[16] & 0xFF) << 24) | ((d[17] & 0xFF) << 16)
                         | ((d[18] & 0xFF) << 8) | (d[19] & 0xFF);
-                long h = ((d[20] & 0xFF) << 24) | ((d[21] & 0xFF) << 16)
+                long h = ((long) (d[20] & 0xFF) << 24) | ((d[21] & 0xFF) << 16)
                         | ((d[22] & 0xFF) << 8) | (d[23] & 0xFF);
                 return w * h;
             }

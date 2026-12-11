@@ -252,7 +252,10 @@ final class TxtDocument {
     /** 最后一个换行符之后的位置（UTF-16 时连同换行符的第二个字节一起切）。 */
     private int lastNewlineEnd(byte[] b, int n) {
         if (utf16) {
-            for (int i = n - 2; i >= 0; i -= 2) {
+            // 起点必须先对齐到偶数字节。文件被截断成奇数长度时 n-2 是奇数，
+            // 从那里往下每步减 2 会一直错位，b[i] / b[i+1] 跨在两个 UTF-16 单元之间，
+            // 既可能漏掉真换行，也可能把某个字的低字节 0x0A 当成换行、从半个字符处切开。
+            for (int i = (n - 2) & ~1; i >= 0; i -= 2) {
                 if (b[i] == 0x0A || b[i + 1] == 0x0A) return i + 2;
             }
             return 0;

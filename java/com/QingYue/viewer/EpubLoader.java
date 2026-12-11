@@ -450,30 +450,7 @@ public final class EpubLoader {
     }
 
     static byte[] readBytes(ZipFile zip, String path) {
-        ZipEntry e = zip.getEntry(path);
-        if (e == null) e = zip.getEntry(path.startsWith("/") ? path.substring(1) : "/" + path);
-        if (e == null) {
-            String base = path.substring(path.lastIndexOf('/') + 1);
-            Enumeration<? extends ZipEntry> en = zip.entries();
-            while (en.hasMoreElements()) {
-                ZipEntry x = en.nextElement();
-                if (x.getName().endsWith("/" + base) || x.getName().equals(base)) {
-                    e = x;
-                    break;
-                }
-            }
-        }
-        if (e == null) return null;
-        try (InputStream in = zip.getInputStream(e)) {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream(
-                    (int) Math.max(1024, e.getSize()));
-            byte[] buf = new byte[8192];
-            int r;
-            while ((r = in.read(buf)) > 0) bos.write(buf, 0, r);
-            return bos.toByteArray();
-        } catch (IOException e2) {
-            return null;
-        }
+        return ZipPaths.readBytes(zip, path);
     }
 
     static InputStream openStream(ZipFile zip, String path) throws IOException {
@@ -481,19 +458,9 @@ public final class EpubLoader {
     }
 
     private static InputStream open(ZipFile zip, String path) throws IOException {
-        ZipEntry e = zip.getEntry(path);
-        if (e == null) e = zip.getEntry("/" + path);
-        if (e == null) {
-            String base = path.substring(path.lastIndexOf('/') + 1);
-            Enumeration<? extends ZipEntry> en = zip.entries();
-            while (en.hasMoreElements()) {
-                ZipEntry x = en.nextElement();
-                if (x.getName().endsWith("/" + base) || x.getName().equals(base)) {
-                    e = x;
-                    break;
-                }
-            }
-        }
+        // 统一走 ZipPaths：它负责「原样 → 前导斜杠 → 百分号解码 → 文件名兜底」。
+        // href 里的 %20 / %E5%BA%8F 不解码就永远找不到条目，表现为整章空白。
+        ZipEntry e = ZipPaths.find(zip, path);
         return e == null ? null : zip.getInputStream(e);
     }
 
