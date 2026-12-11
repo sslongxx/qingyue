@@ -29,10 +29,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP=pdfviewer
 # 产物文件名用新品牌；包名见 AndroidManifest（v2.1 起是 com.QingYue.viewer）
 BRAND=qingyue
-MIN_SDK=26
+MIN_SDK=24
 TARGET_SDK=34
-VERSION_CODE=35
-VERSION_NAME="2.9.1"
+VERSION_CODE=36
+VERSION_NAME="2.9.2"
 
 APK_NAME="$BRAND-v$VERSION_NAME"
 WORK="${WORK:-$HOME/build/$APP}"

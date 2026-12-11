@@ -1,5 +1,43 @@
 # 变更记录
 
+## v2.9.2 (versionCode 36) — 最低支持降到 Android 7.0
+
+`minSdk` 从 26（Android 8.0）降到 **24（Android 7.0）**，老机器也能装了。
+
+### 唯一需要改的一处代码
+
+`StaticLayout.Builder.setJustificationMode` 是 API 26 才有的，docx 里「两端对齐」的段落会调到它。
+降到 24 之后，Android 7.x 上会抛 `NoSuchMethodError` —— 而且是渲染时才炸，
+表现为「打开 docx 一片空白」。现在加了 `SDK_INT >= 26` 守卫，低版本退化成普通对齐，
+只是两端对齐的观感差一点。
+
+这是用 `tools/api_compat_check.sh 24` 扫出来的：拿 android-24 的 `android.jar` 编译整个工程，
+编译不过的符号就是 26+ 独有的。扫下来**只有这一处**；另外 6 条是 Android 11 的存储权限，
+本来就有 `SDK_INT >= R` 守卫。
+
+### targetSdk 保持 34（没有跟到 36）
+
+Android 16 是 API 36。把 targetSdk 提到 36 会强制 **edge-to-edge**（窗口铺满整屏、
+系统不再替你躲开状态栏和手势条），需要给顶栏、底部胶囊、⋯ 面板、总览标题栏、首页标题区
+都补上系统栏高度。改了一版能编译通过，但这个环境没有真机，顶栏一旦错位比现在更难看，
+所以**先不动**。
+
+targetSdk 34 的安装包在 Android 16 上可以正常安装和运行：系统按旧行为给窗口加 padding，
+layouts 一行都不用改，观感和现在完全一致。等有真机了再单独做一版 edge-to-edge。
+
+### 兼容性工具
+
+`tools/api_compat_check.sh` 原来只认「API 30 + `SDK_INT >= R`」这一种硬编码模式，
+`SDK_INT >= 26` 这种守卫会被误报成「未加守护」。现在改成读源码上下文：
+错误行往上 5 行内有 `SDK_INT` 比较就放过。换任何版本号都能正确识别。
+
+### 验证
+
+- `api_compat_check.sh 24` / `26`：都通过
+- 纯逻辑回归 9 组全过
+- 从零构建通过；`versionCode 36` / `2.9.2`；`aapt2 dump badging` 读回 `sdkVersion:'24'`
+- 体积 314 722 → **314 715 字节**
+
 ## v2.9.1 (versionCode 35) — 修 v2.9.0 自查出来的三个隐患
 
 v2.9.0 发出去之后又逐行过了一遍新写的解析器，找到三个问题。**都不影响正常 PDF**，

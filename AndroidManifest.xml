@@ -8,10 +8,10 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.QingYue.viewer"
-    android:versionCode="35"
-    android:versionName="2.9.1">
+    android:versionCode="36"
+    android:versionName="2.9.2">
 
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
     <!-- Android 8 ~ 12L 使用传统存储读取权限 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
