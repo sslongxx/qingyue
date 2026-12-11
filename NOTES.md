@@ -1199,7 +1199,7 @@ return lvlText.replace("%1", s).replace("%2", s);   // s 是当前级的编号
 `replace("%1", …)` 会命中 `"%10"` 的前两个字符，虽然规范里只有 `%1..%9`，
 但这种「模板替换」用扫描实现本来就更准确，也不用来回重扫整串。
 
-`Ctrl.counters` 里本来就有 `numId:ilvl → 当前值`，组装一个 `int[]` 就行。
+`Ctx.counters` 里本来就有 `numId:ilvl → 当前值`，组装一个 `int[]` 就行。
 父级还没出现（文档结构异常）时不能留下 `%3` 字样，退回当前级的值。
 
 ### 85. `setInput(in, "UTF-8")` 会覆盖 XML 声明
