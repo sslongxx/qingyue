@@ -19,7 +19,8 @@
 | `TxtEncoding` | 编码判定（UTF-8 前缀 / UTF-16 猜测） | 纯函数，有探针（v2.8.1） |
 | `EpubLoader` | EPUB：OPF/NCX/nav 解析 + 正文抽成 txt | 纯 IO/正则，可 headless 验证 |
 | `PptxLoader` | PPTX：spTree 遍历 → `DocxModel` | 纯 IO/XML，可 headless 验证 |
-| `DocxView` | docx：把模型排版成绘制指令流 | 继承 `ZoomScrollView` |
+| `DocxView` | docx：把模型排版成绘制指令流 | 继承 `ZoomScrollView`；图片按需解码（v2.8.3） |
+| `ImageScale` | 内嵌图片按显示尺寸算解码采样倍数 | 纯函数，有探针（v2.8.3） |
 | `DocxModel` / `DocxLoader` | docx 中间模型 / OOXML 解析 | 纯数据、纯解析，不碰界面 |
 | `DocxText` | 从模型取「可复制纯文本」（按段 / 整篇） | 纯函数，有探针 |
 | `NightFilter` | 智能反色（只反灰阶像素） | 纯函数 |
@@ -1064,6 +1065,77 @@ EPUB 清洗的 10 步耗时是**均匀**的（每步 1.2~3 ms），没有单点�
 这一轮真正的产出是：**1 个成立的性能优化（-24% / -10%）+ 1 个真实 bug 修复**，
 以及一个被证伪并回退的假设。后者的价值不比前者小 —— 它省下了以后有人再走一遍这条路的成本。
 
+## 六点二十三、第三步：把 docx 图片从「打开时全解」改成「画到才解」
+
+### 为什么盯上这里
+
+v2.8.2 的 README 把卖点定在「小体积、能看大文件」，但 `DocxView.rebuild()` 一进来就
+`layoutPara → decodeImage`，把**每一个**图片 run 解成 `Bitmap` 挂在绘制指令上：
+
+- 打开 100 张图的文档 = 一次性解 100 张，手机拍的照片一张 ARGB_8888 就是几十 MB；
+- `imageCache` 是 `HashMap`，没有上限，也不淘汰；
+- `onNightChanged()` 会 `rebuild()`，而 `rebuild()` 第一件事是 `imageCache.clear()` ——
+  切夜间等于把全部图片重解一遍，哪怕图片颜色根本没变。
+
+这三点叠起来就是「大 docx 打开卡、切夜间卡、切久了 OOM」。`builtNight` 这个字段
+只写不读，说明以前想过「夜间只重排颜色」，但没做完。
+
+### 怎么改的
+
+1. `Op` 不再持有 `Bitmap`，改存 `imageData`（直接引用模型里的 `byte[]`，不复制）+ `imageSample`；
+2. 排版时只 `BitmapFactory.decodeByteArray(..., inJustDecodeBounds)` 读一次宽高，
+   用 `ImageScale.sampleFor(原宽, 原高, 显示尺寸)` 算出采样倍数 —— **不碰像素**；
+3. 绘制时才 `imageFor(data, sample)` 解码；缓存换成 `LinkedHashMap(accessOrder=true)`，
+   按 `getAllocationByteCount()` 累计，超过 48 MB 从最久未使用的开始删；
+4. 缓存键是 `(byte[] 引用, sample)` 而不是 `identityHashCode` —— 后者有碰撞风险，
+   碰撞的后果是「画错图」，比慢一点严重得多；
+5. `rebuild()` 不再清缓存；只有 `setDocument` / `setError` 才清；
+6. 每帧顺手预取下一屏最多两张（跳过已缓存的），否则快速滑动会先看到空白。
+
+### 取舍
+
+- **为什么用同步解码**：异步解码要处理「解码回来时已经滚走」「同一张图并发解两次」
+  「ImageView 复用」等一堆状态，而一屏通常只有 2~3 张图，同步解的代价是掉一帧。
+  先用最简单的，真机上如果 fling 明显卡，再改成单线程 + 优先级队列。
+- **为什么采样倍数留 2 倍余量**：`sampleFor` 保证解码后的长边落在 `(want, 2×want]`。
+  取更狠的倍数内存更省，但用户双指放大一点就会看到马赛克；2 倍是画质与内存的折中。
+- **为什么不在 `rebuild` 里预解码首屏**：首屏本来就要画，绘制时解一次不可避免；
+  提前解只是把同一份工作挪到 `rebuild` 里，还多占一次内存。
+
+### 顺带修掉的两个真 bug
+
+**表格高行漏画**：`onDrawContent` 用 `if (op.y > bottom) break;` 提前结束。
+但表格一行的多个单元格是逐个 append 的：单元格 A 的末尾 y 很大，单元格 B 又从行首开始，
+`ops` 的 y **不是全局单调**的。一行高超过一屏时，扫到 A 的末尾就退出，B 整块不画。
+改成 `continue`。代价是每帧遍历全部指令（1 万条也就 0.1 ms），换来正确性。
+
+> 本来想顺手把「找第一个可见指令」改成二分（O(n)→O(log n)），查到这里 y 不单调，
+> 二分的前提不成立，于是放弃。**先确认数据结构性质，再谈算法**。
+
+**分享进来的 docx 被判「不支持」**：`DocTypes.fromMime` 只认了 PDF / TXT / EPUB / PPTX。
+从微信、QQ、浏览器「用其他应用打开」时，Intent 经常只有 MIME、名字没有扩展名，
+这时 `resolve()` 会退回看 MIME —— 而 MIME 分支没有 Word，于是 docx 变成 `TYPE_OTHER`。
+v2.8.2 刚把「拿不到文件名时的兜底名」改成不带扩展名，等于把更多文件推到了这条路上。
+补 `wordprocessingml` → DOCX、`msword` → DOC，探针加了这两条。
+
+### TXT 读失败不再白屏
+
+`TxtDocument.build` 的 `catch (Throwable)` 以前会 `addLine(0,0)` 然后返回成功，
+界面于是显示一张空白页。现在改成：一个字符都没读到就返回 false，让 `TxtView` 报
+「无法读取这个文本文件」；读到一半失败仍返回成功（能看多少看多少）。
+注意返回值语义：`false` + `lineCount>0` 是「被取消」，这条路径的界面回调已经被
+generation 丢掉，不会卡在「载入中」。
+
+### 这一轮的验证边界
+
+- `ImageScaleProbe`：8 个具体值 + 120 组组合，检查解码后长边落在 `(want, 2×want]`；
+- `DocTypesProbe`：补 docx / doc 两条，连同原有 12 条全过；
+- `TxtDecodeProbe` / `EpubTextDiffProbe`：回归全过；
+- 全量编译（主源码 + 39 个探针 + R）通过。
+
+**没有做的**：真机上的内存峰值与掉帧没有数据。`DocxRenderProbe` 只能在设备上跑，
+而这个环境没有设备。所以「打开快了多少、省了多少 MB」这一版只能说清机制，不能给数字。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
@@ -1142,13 +1214,23 @@ EPUB 清洗的 10 步耗时是**均匀**的（每步 1.2~3 ms），没有单点�
     | `EpubTextPureProbe` | 改 HTML 抽取或实体解码（`EpubLoader`） | 去标签/换行/实体规则，21 项 |
     | `QuickStepsProbe` | 改快捷条档位表（`QuickSteps`） | 档位范围、最近档位、越界夹取 |
     | `BackgroundLoadProbe` | 改后台加载模板（`BackgroundLoad`） | 成功/失败/页面销毁/返回 null |
+    | `ImageScaleProbe` | 改图片采样（`ImageScale`） | 8 个具体值 + 120 组边界，含超大数溢出 |
+    | `TxtDecodeProbe` / `EpubTextDiffProbe` | 改 TXT 分块解码 / EPUB 清洗 | 逐块、逐字节比对（见六点二十二） |
+
+    最省事的是直接跑回归脚本（会自己编译并跑上面几组纯逻辑探针）：
+
+    ```sh
+    bash tools/bench/run_pure.sh            # 末行应全是 *_RESULT=OK
+    ```
+
+    想单独跑某个探针时：
 
     ```sh
     J=build/probe-jvm && mkdir -p $J && JAR=$HOME/android-sdk/platforms/android-34/android.jar
     javac -encoding UTF-8 -source 8 -target 8 -nowarn -bootclasspath $JAR -d $J \
-      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding}.java \
-      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe}.java
-    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe; do
+      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding,ImageScale}.java \
+      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe,ImageScaleProbe}.java
+    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe ImageScaleProbe; do
       java -cp $J:$JAR com.QingYue.viewer.probe.$p | tail -1
     done
     ```
@@ -1161,10 +1243,12 @@ EPUB 清洗的 10 步耗时是**均匀**的（每步 1.2~3 ms），没有单点�
 |---|---|
 | 设备侧基线还没跑过 | `tools/probe/BenchProbe.java` 只做了编译验证（含全量探针 + 主源码一起 javac），没有 Android 环境所以没跑出真机数字。第一次在有设备的机器上跑 `run_probe.sh` 时要把结果补进六点二十一的表。 |
 | `htmlToText` 仍是 10 遍全串扫描 | 六点二十二证明了"合并成复杂 alternation"更慢，正确解法是单遍状态机（一次遍历完成标签删除/替换 + 实体 + 空白归一），估计 2~3 倍。但边界多（属性里的 `>`、自闭合、注释、script 内容），必须有真机回归再动。 |
+| docx 图片是「画到才解」的同步解码 | 六点二十三：首次滚到一张没显示过的图，那一帧要现场解码（几十毫秒），预取只提前一屏、每帧两张，fling 特别快时仍可能先见空白。真机上若明显，改成单线程解码 + 优先级队列（当前视口 > 下一屏 > 其余）。 |
+| `ImageScale` 的 2 倍余量是经验值 | 解码后长边落在 `(want, 2×want]`。想要更省内存可以收紧到 1.5 倍，但放大时的观感会变差；需要真机对比截图才能定。 |
 | `ReaderActivity` 969 行（v2.8.2 前 1044） | v2.8.2 已把格式分发（`routeByType`）、后台加载（`BackgroundLoad`）、外部文件复制（`IncomingFiles`）拆出去；剩下是顶栏/快捷条、⋯ 面板、页面总览开关和几个弹窗，都绑着界面状态。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
 | ⋯ 面板与几个弹窗仍在 `ReaderActivity` 内 | `showMorePanel`（约 70 行）、`showJumpDialog`、`showParagraphText`、目录弹窗都直接持有 Activity 的 View。要拆可先做「只构建 View、回调由 Activity 给」的 `ReaderTocPanel` / `ReaderJumpDialog`，和已有的 `ReaderMorePanel` 同一种做法。 |
 | `PdfPageView` 的位图缓存仍在类内（约 150 行） | 可以抽成 `PageRasterCache`。没做是因为并发细节多，收益是"更短"而不是"更对"。 |
 | PDF 渲染宽度上限 2000px | 3 倍以上放大发虚。真正解法是分块渲染（只渲染可视区域的高分辨率切片）。 |
-| `DocxView` 619 行 | 段落排版、表格排版、绘制指令流都在一个类里；要拆可按这三块分。 |
+| `DocxView` 726 行 | 段落排版、表格排版、图片缓存、绘制指令流都在一个类里；再拆可按「排版 / 图片缓存 / 绘制」三块分。图片缓存那部分（`ImageKey` + `imageFor` + `trimImageCache`）已经相对独立，可以搬成 `DocxImageCache`。 |
 | Android 8.0 真机验证 | v2.8.0 只做了 minSdk 26 + 编译审计 + 探针；8.0 的旧 PDFium 行为（尤其 native 崩溃）没验证过，见坑 69。 |
 | 功能上没做的 | 自动裁剪白边、页面总览缩略图、加密 PDF、PDF 文本选择/搜索。取舍理由见 [CHANGELOG](CHANGELOG.md) 的"有意没做"清单。 |

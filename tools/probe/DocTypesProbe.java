@@ -33,6 +33,15 @@ public final class DocTypesProbe {
                 DocTypes.resolve("slides",
                         "application/vnd.openxmlformats-officedocument.presentationml.presentation")
                         == DocItem.TYPE_PPTX, null);
+        // Word 这两条是 v2.8.3 补的：分享进来的 docx 名字往往没有扩展名，
+        // 之前只靠 MIME，而这里没认 Word，于是「明明能打开的 docx 提示不支持」。
+        check("没扩展名时看 MIME: docx",
+                DocTypes.resolve("合同",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+                        == DocItem.TYPE_DOCX, null);
+        check("没扩展名时看 MIME: 老 doc",
+                DocTypes.resolve("report", "application/msword") == DocItem.TYPE_DOC,
+                null);
         check("老 ppt 的 MIME 归到 PPTX 分支",
                 DocTypes.resolve("x", "application/vnd.ms-powerpoint") == DocItem.TYPE_PPTX, null);
         check("都认不出来 → OTHER",

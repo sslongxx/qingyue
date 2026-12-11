@@ -31,6 +31,11 @@ public final class DocTypes {
         if ("application/pdf".equals(m)) return DocItem.TYPE_PDF;
         if (m.contains("epub")) return DocItem.TYPE_EPUB;
         if (m.contains("presentationml") || m.contains("powerpoint")) return DocItem.TYPE_PPTX;
+        // Word 不能漏：从微信 / QQ / 浏览器「用其他应用打开」时，Intent 往往只带 MIME、
+        // 名字是没有扩展名的，这时只能靠这里认。漏了就会提示「不支持这个文件」，
+        // 用户看到的是「明明能打开的 docx 打不开」。
+        if (m.contains("wordprocessingml")) return DocItem.TYPE_DOCX;
+        if (m.contains("msword")) return DocItem.TYPE_DOC;
         return DocItem.TYPE_OTHER;
     }
 }

@@ -134,6 +134,7 @@ final class TxtDocument {
      */
     boolean build(Paint paint, float width, Progress progress) {
         cancelled = false;
+        truncated = false;
         if (width < 1f) width = 1f;
         lineCount = 0;
         totalChars = 0;
@@ -234,8 +235,10 @@ final class TxtDocument {
             }
             return !cancelled;
         } catch (Throwable t) {
-            if (lineCount == 0) addLine(0, 0);
-            return !cancelled;
+            // 一个字符都没读出来就失败了（文件被拔掉、权限没了、编码损坏到读不下去）：
+            // 返回 false 让界面报「无法读取」，而不是塞一行空行假装打开成功、留一个白屏。
+            // 已经读到一部分时仍然按成功处理，能看多少看多少。
+            return !cancelled && lineCount > 0;
         } finally {
             if (raf != null) {
                 try {

@@ -4,10 +4,12 @@
 #
 #   bash tools/bench/run_pure.sh [样本目录]
 #
-# 包含两组：
+# 包含三组：
 #   1. EpubTextDiffProbe  旧 htmlToText（钉在探针里）vs 当前实现，逐字节比对；
-#   2. TxtDecodeProbe     复用解码器 vs new String，逐块比对 + 报耗时。
-# 两项都输出 *_RESULT=OK 才算过；任何一项失败，脚本以非 0 退出。
+#   2. TxtDecodeProbe     复用解码器 vs new String，逐块比对 + 报耗时；
+#   3. ImageScaleProbe    图片下采样倍数的边界与溢出；
+#   4. DocTypesProbe      扩展名 / MIME 判型（分享进来的文档没有扩展名时全靠它）。
+# 各项都输出 *_RESULT=OK 才算过；任何一项失败，脚本以非 0 退出。
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -30,8 +32,13 @@ find "$WORK/classes" -name '*.class' -delete
   -d "$WORK/classes" \
   "$HERE/tools/probe/EpubTextDiffProbe.java" \
   "$HERE/tools/probe/TxtDecodeProbe.java" \
+  "$HERE/tools/probe/ImageScaleProbe.java" \
+  "$HERE/tools/probe/DocTypesProbe.java" \
   "$HERE/java/com/QingYue/viewer/EpubLoader.java" \
-  "$HERE/java/com/QingYue/viewer/TxtEncoding.java"
+  "$HERE/java/com/QingYue/viewer/TxtEncoding.java" \
+  "$HERE/java/com/QingYue/viewer/ImageScale.java" \
+  "$HERE/java/com/QingYue/viewer/DocTypes.java" \
+  "$HERE/java/com/QingYue/viewer/DocItem.java"
 
 rc=0
 echo "== htmlToText 差分 =="
@@ -39,5 +46,11 @@ echo "== htmlToText 差分 =="
 echo
 echo "== TXT 分块解码一致性 =="
 "$JAVA_HOME/bin/java" -cp "$WORK/classes" com.QingYue.viewer.probe.TxtDecodeProbe "$SAMPLES" || rc=1
+echo
+echo "== 图片下采样倍数 =="
+"$JAVA_HOME/bin/java" -cp "$WORK/classes" com.QingYue.viewer.probe.ImageScaleProbe || rc=1
+echo
+echo "== 文档类型判定 =="
+"$JAVA_HOME/bin/java" -cp "$WORK/classes:$ANDROID_JAR" com.QingYue.viewer.probe.DocTypesProbe || rc=1
 
 exit $rc

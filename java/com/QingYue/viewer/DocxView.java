@@ -22,7 +22,9 @@ import android.text.style.UnderlineSpan;
 import android.util.AttributeSet;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +47,13 @@ public class DocxView extends ZoomScrollView {
     /** 标题没有显式字号时的兜底字号（half-point）。 */
     private static final int[] OUTLINE_HALFPT = {40, 32, 28, 26, 24, 22};
 
+    /**
+     * 图片位图缓存上限。超出后按最久未使用逐出。
+     * 48 MB 与 PDF 的页面缓存同量级：一屏通常只有几张图（几 MB），够放好几屏，
+     * 而低端机整机堆上限常见 192 MB，不能无限占。
+     */
+    private static final long IMAGE_CACHE_BYTES = 48L * 1024 * 1024;
+
     private static final class Op {
         int kind;
         float x;
@@ -52,10 +61,36 @@ public class DocxView extends ZoomScrollView {
         float w;
         float h;
         StaticLayout layout;
-        Bitmap image;
+        /** 图片原图字节（直接引用模型里的数组，不复制）；null 表示不是图片指令。 */
+        byte[] imageData;
+        /** 该图片解码时用的 inSampleSize（排版时按显示尺寸算好，绘制时零计算）。 */
+        int imageSample = 1;
         int color;
         /** 该指令属于第几段（-1 = 不属于段落；-2 = 新增段落）。 */
         int paraIndex = -1;
+    }
+
+    /** 图片缓存键：同一张图（同一个 byte[] 引用）+ 同一个采样倍数才算命中。 */
+    private static final class ImageKey {
+        final byte[] data;
+        final int sample;
+
+        ImageKey(byte[] data, int sample) {
+            this.data = data;
+            this.sample = sample;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof ImageKey)) return false;
+            ImageKey k = (ImageKey) o;
+            return k.data == data && k.sample == sample;
+        }
+
+        @Override
+        public int hashCode() {
+            return System.identityHashCode(data) * 31 + sample;
+        }
     }
 
     /** 段落点击回调：docx 只读，点段落由 Activity 弹出「复制本段」。 */
@@ -73,13 +108,20 @@ public class DocxView extends ZoomScrollView {
     private float padTop;
     private float padBottom;
     private int builtW = -1;
-    private boolean builtNight;
     private String error;
 
     private final List<Op> ops = new ArrayList<>();
     /** 当前指令流的输出目标（表格单元格会临时切到自己的列表，以便算完行高再偏移）。 */
     private List<Op> sink = ops;
-    private final Map<Integer, Bitmap> imageCache = new HashMap<>();
+    /**
+     * 已解码的图片位图，按访问顺序淘汰（true = accessOrder）。
+     * 之所以不在排版时把所有图片都解码：100 张图的 docx 会一次性吃掉几百 MB，
+     * 打开就 OOM；现在只有画到哪张才解码哪张。
+     */
+    private final Map<ImageKey, Bitmap> imageCache =
+            new LinkedHashMap<ImageKey, Bitmap>(16, 0.75f, true);
+    /** 图片原始宽高（只读文件头，比重解码便宜一个数量级），按引用身份缓存。 */
+    private final Map<byte[], int[]> imageBounds = new IdentityHashMap<>();
     private final Paint fillPaint = new Paint();
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -106,6 +148,9 @@ public class DocxView extends ZoomScrollView {
     public void setDocument(DocxModel d) {
         doc = d;
         error = null;
+        // 换文档才丢图片缓存；换字号 / 转屏 / 切夜间都保留（同一张图不必重解码）
+        imageCache.clear();
+        imageBounds.clear();
         rebuild();
         scrollToY(0);
         invalidate();
@@ -115,6 +160,8 @@ public class DocxView extends ZoomScrollView {
         doc = null;
         error = message;
         ops.clear();
+        imageCache.clear();
+        imageBounds.clear();
         contentH = Math.max(1f, viewH);
         invalidate();
     }
@@ -182,11 +229,11 @@ public class DocxView extends ZoomScrollView {
         ops.clear();
         sink = ops;
         flatParaIndex = 0;      // 段落序号按文档顺序重数（与 DocxModel.flatten 顺序一致）
-        imageCache.clear();
+        // 注意：这里不清 imageCache。夜间切换、转屏、字号变化都会走到这里，
+        // 但图片内容和颜色无关，重解码一遍纯属浪费（大文档会卡好几百毫秒）。
         if (doc == null) {
             contentH = Math.max(1f, viewH);
             builtW = viewW;
-            builtNight = night;
             return;
         }
         if (viewW <= 0) {
@@ -198,7 +245,9 @@ public class DocxView extends ZoomScrollView {
         float y = padTop + layoutBlocks(doc.blocks, padX, padTop, avail);
         contentH = y + padBottom;
         builtW = viewW;
-        builtNight = night;
+        // 宽度变了，之前按旧显示尺寸解码的图可能不再命中（键里带 sample）；
+        // 顺手按预算收一遍，别让旧尺寸的位图一直占着。
+        trimImageCache();
     }
 
     private float layoutBlocks(List<DocxModel.Block> blocks, float x, float y, float width) {
@@ -245,17 +294,20 @@ public class DocxView extends ZoomScrollView {
 
         for (DocxModel.Run r : p.runs) {
             if (r.image == null) continue;
-            Bitmap bmp = decodeImage(r.image);
-            if (bmp == null) continue;
             float w = r.imgWEmu / 914400f * dpi;
             float h = r.imgHEmu / 914400f * dpi;
             if (w > width) {
                 h = h * width / w;
                 w = width;
             }
+            // 这里只算「解码几张、多大」，不真的解码：图片可能有一百张，
+            // 打开时全解一遍会直接吃掉几百兆。真正解码放到绘制时（imageFor）。
             Op op = new Op();
             op.kind = OP_IMAGE;
-            op.image = bmp;
+            op.imageData = r.image;
+            int[] bounds = imageBounds(r.image);
+            op.imageSample = ImageScale.sampleFor(bounds[0], bounds[1],
+                    (int) Math.ceil(Math.max(w, h)));
             op.x = x + (width - w) / 2f;
             op.y = y;
             op.w = w;
@@ -530,9 +582,23 @@ public class DocxView extends ZoomScrollView {
         // 视口在 zoom=1 坐标系中的范围（多留一屏余量，滚动时不会闪）
         float top = scrollY / zoom - viewH / zoom;
         float bottom = (scrollY + viewH) / zoom + viewH / zoom;
+        int prefetched = 0;
         for (int i = 0; i < ops.size(); i++) {
             Op op = ops.get(i);
-            if (op.y > bottom) break;
+            // 不能用「op.y > bottom 就 break」提前结束：表格一行里的多个单元格是
+            // 逐个追加的，同一行内 y 会来回跳（单元格 A 的末尾 y 很大，单元格 B 又从行首开始）。
+            // 行高超过一屏时，早退会把右边/后面的单元格整块漏画。
+            if (op.y > bottom) {
+                // 顺手预取下一屏的图片（每帧最多两张）：图片是绘制时才解码的，
+                // 不预取的话快速滑动会先看到一块空白，再突然出现。
+                // 只挑还没解码的，否则永远在预取最前面那两张、后面的轮不到。
+                if (prefetched < 2 && op.kind == OP_IMAGE && op.y < bottom + viewH
+                        && !imageCache.containsKey(new ImageKey(op.imageData, op.imageSample))) {
+                    imageFor(op.imageData, op.imageSample);
+                    prefetched++;
+                }
+                continue;
+            }
             if (op.y + op.h < top) continue;
             switch (op.kind) {
                 case OP_TEXT:
@@ -541,10 +607,14 @@ public class DocxView extends ZoomScrollView {
                     op.layout.draw(canvas);
                     canvas.restore();
                     break;
-                case OP_IMAGE:
-                    tmpRect.set(op.x, op.y, op.x + op.w, op.y + op.h);
-                    canvas.drawBitmap(op.image, null, tmpRect, fillPaint);
+                case OP_IMAGE: {
+                    Bitmap bmp = imageFor(op.imageData, op.imageSample);
+                    if (bmp != null) {
+                        tmpRect.set(op.x, op.y, op.x + op.w, op.y + op.h);
+                        canvas.drawBitmap(bmp, null, tmpRect, fillPaint);
+                    }
                     break;
+                }
                 case OP_FILL:
                     fillPaint.setColor(op.color);
                     canvas.drawRect(op.x, op.y, op.x + op.w, op.y + op.h, fillPaint);
@@ -586,26 +656,63 @@ public class DocxView extends ZoomScrollView {
         return c;
     }
 
-    private Bitmap decodeImage(byte[] data) {
-        Integer key = System.identityHashCode(data);
+    /** 只读图片头拿原始宽高；解析失败返回 {0,0}（采样倍数会退化为 1）。 */
+    private int[] imageBounds(byte[] data) {
+        int[] b = imageBounds.get(data);
+        if (b != null) return b;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try {
+            BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        } catch (Throwable ignored) {
+        }
+        b = new int[]{o.outWidth, o.outHeight};
+        imageBounds.put(data, b);
+        return b;
+    }
+
+    /** 绘制时按需解码（同一张图 + 同一采样倍数只解一次）。 */
+    private Bitmap imageFor(byte[] data, int sample) {
+        if (data == null) return null;
+        ImageKey key = new ImageKey(data, sample);
         Bitmap cached = imageCache.get(key);
         if (cached != null) return cached;
+        Bitmap bmp;
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, o);
-            int sample = 1;
-            int maxDim = Math.max(o.outWidth, o.outHeight);
-            int want = Math.max(512, (int) (viewW - 2 * padX));
-            while (maxDim / sample > want * 2) sample *= 2;
-            BitmapFactory.Options o2 = new BitmapFactory.Options();
-            o2.inSampleSize = sample;
-            o2.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o2);
-            if (bmp != null) imageCache.put(key, bmp);
-            return bmp;
+            o.inSampleSize = Math.max(1, sample);
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o);
         } catch (Throwable t) {
-            return null;
+            return null;                 // 坏图 / OOM：这一张不画，不影响整页
+        }
+        if (bmp != null) {
+            imageCache.put(key, bmp);
+            trimImageCache();
+        }
+        return bmp;
+    }
+
+    /** 按字节预算淘汰最久未使用的位图（accessOrder 的迭代顺序就是使用顺序）。 */
+    private void trimImageCache() {
+        if (imageCache.isEmpty()) return;
+        long total = 0;
+        for (Bitmap b : imageCache.values()) total += bitmapBytes(b);
+        if (total <= IMAGE_CACHE_BYTES) return;
+        Iterator<Map.Entry<ImageKey, Bitmap>> it = imageCache.entrySet().iterator();
+        while (it.hasNext() && total > IMAGE_CACHE_BYTES) {
+            if (imageCache.size() <= 1) break;   // 正在画的那张不淘汰
+            Map.Entry<ImageKey, Bitmap> e = it.next();
+            total -= bitmapBytes(e.getValue());
+            it.remove();
+        }
+    }
+
+    private static long bitmapBytes(Bitmap b) {
+        try {
+            return b.getAllocationByteCount();
+        } catch (Throwable t) {
+            return (long) b.getWidth() * b.getHeight() * 4;
         }
     }
 
