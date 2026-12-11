@@ -18,6 +18,7 @@ import android.view.ViewGroup;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
@@ -544,6 +545,114 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 .show();
     }
 
+    // ------------------------------------------------------------ 书签（v2.9）
+
+    /** 当前页有书签就删，没有就弹输入框起个名字。 */
+    private void toggleBookmark() {
+        int page = pageView.currentPage();
+        if (page < 0) return;
+        List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
+        if (Bookmarks.has(list, page)) {
+            Bookmarks.remove(list, page);
+            Bookmarks.save(prefs, docKey, list);
+            Toast.makeText(this, R.string.bookmark_deleted, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        askBookmarkName(page);
+    }
+
+    /**
+     * 加书签：预填「第 N 页」，可以直接确定，也可以改成「第三章 傅里叶变换」这种。
+     * 名称只存在本机，跟着文档的地址走（换路径就是另一份书签）。
+     */
+    private void askBookmarkName(final int page) {
+        final EditText edit = new EditText(this);
+        edit.setText(getString(R.string.bookmark_page_default, page + 1));
+        edit.setSelectAllOnFocus(true);
+        edit.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.bookmark_name_title)
+                .setView(edit)
+                .setPositiveButton(R.string.ok, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        String name = edit.getText() == null ? "" : edit.getText().toString().trim();
+                        if (name.isEmpty()) {
+                            name = getString(R.string.bookmark_page_default, page + 1);
+                        }
+                        List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
+                        Bookmarks.add(list, page, name);
+                        Bookmarks.save(prefs, docKey, list);
+                        Toast.makeText(ReaderActivity.this, R.string.bookmark_added,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    /** 书签列表：点一条跳过去，长按删除。 */
+    private void showBookmarkList() {
+        final List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
+        if (list.isEmpty()) {
+            Toast.makeText(this, R.string.bookmark_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] items = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            Bookmarks.Mark m = list.get(i);
+            String name = m.name.isEmpty()
+                    ? getString(R.string.bookmark_page_default, m.page + 1) : m.name;
+            // 页码用全角空格对齐，长名称会被列表项自己省略
+            items[i] = (m.page + 1) + "\u3000" + name;
+        }
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_list_item_1, items);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(R.string.bookmark_list)
+                .setAdapter(adapter, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        pageView.jumpToPage(list.get(which).page);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        dlg.show();
+        // setAdapter 的列表没法直接挂长按，拿到内部的 ListView 自己接
+        dlg.getListView().setOnItemLongClickListener(
+                new android.widget.AdapterView.OnItemLongClickListener() {
+                    @Override
+                    public boolean onItemLongClick(android.widget.AdapterView<?> parent,
+                                                   View view, int position, long id) {
+                        if (position < 0 || position >= list.size()) return false;
+                        confirmDeleteBookmark(dlg, list.get(position));
+                        return true;
+                    }
+                });
+    }
+
+    private void confirmDeleteBookmark(final AlertDialog owner, final Bookmarks.Mark mark) {
+        String name = mark.name.isEmpty()
+                ? getString(R.string.bookmark_page_default, mark.page + 1) : mark.name;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.bookmark_delete_title)
+                .setMessage(getString(R.string.bookmark_delete_msg, name))
+                .setPositiveButton(R.string.delete, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
+                        Bookmarks.remove(list, mark.page);
+                        Bookmarks.save(prefs, docKey, list);
+                        if (owner != null) owner.dismiss();
+                        Toast.makeText(ReaderActivity.this, R.string.bookmark_deleted,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
     private void toggleNight() {
         if (txtView.getVisibility() == View.VISIBLE) {
             boolean n = !txtView.isNight();
@@ -694,6 +803,25 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         @Override
                         public void run() {
                             showJumpDialog();
+                        }
+                    }));
+            final int curPage = pageView.currentPage();
+            final boolean marked = Bookmarks.has(Bookmarks.load(prefs, docKey), curPage);
+            rows.add(ReaderMorePanel.row(R.drawable.ic_bookmark,
+                    getString(marked ? R.string.bookmark_remove : R.string.bookmark_add),
+                    marked ? "去掉第 " + (curPage + 1) + " 页的书签"
+                            : "记下第 " + (curPage + 1) + " 页，可改名",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            toggleBookmark();
+                        }
+                    }));
+            rows.add(ReaderMorePanel.row(R.drawable.ic_bookmarks, getString(R.string.bookmark_list),
+                    "点一条跳过去，长按删除", new Runnable() {
+                        @Override
+                        public void run() {
+                            showBookmarkList();
                         }
                     }));
             boolean atFitWidth = Math.abs(pageView.currentZoom() - 1f) < 0.01f;

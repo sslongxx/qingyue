@@ -11,7 +11,10 @@
 #   4. DocTypesProbe     扩展名 / MIME 判型（分享进来的文档没有扩展名时全靠它）；
 #   5. DocxMarkerProbe   列表编号：字母偏移、罗马数字、多级 %1.%2. 模板；
 #   6. ZipPathsProbe     zip 内部路径查找：%20 / 中文 / 前导斜杠 / 兜底；
-#   7. KeysProbe         文档键摘要：稳定性、定长、10 万条无碰撞。
+#   7. KeysProbe         文档键摘要：稳定性、定长、10 万条无碰撞；
+#   8. PdfParseProbe     PDF 对象解析 + 链接提取：xref 表 / xref stream / 对象流 /
+#                        CropBox 偏移 / Rotate 旋转 / 坏文件降级；
+#   9. BookmarkProbe     书签编解码：分隔符注入、坏行跳过、去重排序、超长截断。
 # 各项都输出 *_RESULT=OK 才算过；任何一项失败，脚本以非 0 退出。
 set -uo pipefail
 
@@ -21,8 +24,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SAMPLES="${1:-$HERE/build/bench-samples}"
 WORK="$HERE/build/bench-pure"
 
-if [ ! -d "$SAMPLES" ]; then
-  echo "[pure] 样本不存在，先生成: $SAMPLES"
+# 老目录里可能还没有新加的样本（比如 v2.9 的 pdf-links.pdf），缺了就重新生成一遍
+if [ ! -d "$SAMPLES" ] || [ ! -f "$SAMPLES/pdf-links.pdf" ]; then
+  echo "[pure] 样本缺失，重新生成: $SAMPLES"
   python3 "$HERE/tools/bench/make_samples.py" "$SAMPLES"
 fi
 
@@ -40,6 +44,8 @@ find "$WORK/classes" -name '*.class' -delete
   "$HERE/tools/probe/DocxMarkerProbe.java" \
   "$HERE/tools/probe/ZipPathsProbe.java" \
   "$HERE/tools/probe/KeysProbe.java" \
+  "$HERE/tools/probe/PdfParseProbe.java" \
+  "$HERE/tools/probe/BookmarkProbe.java" \
   "$HERE/java/com/QingYue/viewer/EpubLoader.java" \
   "$HERE/java/com/QingYue/viewer/TxtEncoding.java" \
   "$HERE/java/com/QingYue/viewer/ImageScale.java" \
@@ -47,7 +53,10 @@ find "$WORK/classes" -name '*.class' -delete
   "$HERE/java/com/QingYue/viewer/DocItem.java" \
   "$HERE/java/com/QingYue/viewer/DocxModel.java" \
   "$HERE/java/com/QingYue/viewer/ZipPaths.java" \
-  "$HERE/java/com/QingYue/viewer/Keys.java"
+  "$HERE/java/com/QingYue/viewer/Keys.java" \
+  "$HERE/java/com/QingYue/viewer/PdfObjects.java" \
+  "$HERE/java/com/QingYue/viewer/PdfLinks.java" \
+  "$HERE/java/com/QingYue/viewer/Bookmarks.java"
 
 rc=0
 
@@ -69,5 +78,7 @@ run "文档类型判定"           DocTypesProbe
 run "列表编号"               DocxMarkerProbe
 run "zip 路径查找"           ZipPathsProbe
 run "文档键摘要"             KeysProbe
+run "PDF 对象与链接解析"     PdfParseProbe      "$SAMPLES"
+run "书签编解码"             BookmarkProbe
 
 exit $rc

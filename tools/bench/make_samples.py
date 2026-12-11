@@ -194,6 +194,191 @@ def pdf(out):
     write(os.path.join(out, "pdf-500.pdf"), m.build(500))
 
 
+# ---------------------------------------------------------------- 带链接的 PDF（v2.9）
+
+def _stream(data):
+    """把一个 dict 的流对象体拼好（data 是未压缩字节）。"""
+    return b"<< /Length %d >>\nstream\n" % len(data) + data + b"\nendstream"
+
+
+def _page_ops(w, h, tag):
+    """
+    每页画一块底色 + 一个蓝框（就是链接矩形所在位置）+ 一行说明。
+
+    用最原始的 content stream 操作符，不依赖字体（文字部分只在 tag 里体现大小）。
+    """
+    colors = {"p1": (1.00, 0.93, 0.75), "p2": (0.85, 0.94, 1.00), "p3": (0.90, 1.00, 0.90)}
+    c = colors.get(tag, (1, 1, 1))
+    ops = "q %.2f %.2f %.2f rg 0 0 %d %d re f Q\n" % (c[0], c[1], c[2], w, h)
+    ops += "q 0.10 0.30 0.80 RG 4 w 100 600 200 100 re S Q\n"
+    ops += "q 0.10 0.30 0.80 rg 100 620 200 60 re f Q\n"
+    return ops.encode()
+
+
+def _xref_table_pdf(objects, root_num):
+    """
+    生成传统 xref 表的 PDF。
+
+    objects: [(num, body_bytes)]，body 不含 "N 0 obj" 和 "endobj"。
+    """
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for num, body in objects:
+        offsets[num] = len(out)
+        out += b"%d 0 obj\n" % num + body + b"\nendobj\n"
+    size = max(offsets) + 1
+    xref_pos = len(out)
+    out += b"xref\n0 %d\n" % size
+    out += b"0000000000 65535 f \n"
+    for i in range(1, size):
+        off = offsets.get(i, 0)
+        if off:
+            out += b"%010d 00000 n \n" % off
+        else:
+            out += b"0000000000 65535 f \n"
+    out += b"trailer\n<< /Size %d /Root %d 0 R >>\n" % (size, root_num)
+    out += b"startxref\n%d\n%%%%EOF\n" % xref_pos
+    return bytes(out)
+
+
+def pdf_links(out):
+    """
+    带链接注解的 PDF 样本（v2.9 的内部链接跳转靠它回归）。
+
+    四个变体覆盖不同代码路径：
+
+      pdf-links.pdf            传统 xref 表；3 页；第 1 页 2 个链接；
+                               第 1 页有偏移 36 的 CropBox（测减原点）；
+                               第 2 页 MediaBox 也带偏移。
+      pdf-links-rotated.pdf    第 1 页 /Rotate 90，链接矩形要跟着转。
+      pdf-links-xrefstream.pdf PDF 1.5：xref stream + 对象流，链接注解在 /ObjStm 里。
+      broken/pdf-links-truncated.pdf  只有前 60%，解析必须返回 null 而不是崩。
+    """
+    # ---- 变体 1：传统 xref 表
+    page_w, page_h = 612, 792
+    objs = []
+    objs.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
+    objs.append((2, (b"<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 "
+                     b"/MediaBox [0 0 612 792] >>")))
+    # 第 1 页：CropBox 向内缩 36（左右下各 36），链接 Rect 用 MediaBox 坐标
+    objs.append((3, (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     b"/CropBox [36 36 576 756] /Resources << >> /Contents 4 0 R "
+                     b"/Annots [10 0 R 11 0 R] >>")))
+    objs.append((4, _stream(_page_ops(page_w, page_h, "p1"))))
+    objs.append((5, (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     b"/Resources << >> /Contents 6 0 R >>")))
+    objs.append((6, _stream(_page_ops(page_w, page_h, "p2"))))
+    objs.append((7, (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     b"/Resources << >> /Contents 8 0 R >>")))
+    objs.append((8, _stream(_page_ops(page_w, page_h, "p3"))))
+    # 链接 1：第 1 页 → 第 2 页（矩形 100,600 - 300,700，与蓝框重合）
+    objs.append((10, (b"<< /Type /Annot /Subtype /Link /Rect [100 600 300 700] "
+                      b"/Border [0 0 0] /Dest [5 0 R /XYZ 0 792 0] >>")))
+    # 链接 2：第 1 页 → 第 3 页，用 /A /GoTo 形式（老 Acrobat 生成的写法）
+    objs.append((11, (b"<< /Type /Annot /Subtype /Link /Rect [100 400 300 500] "
+                      b"/Border [0 0 0] /A << /S /GoTo /D [7 0 R /Fit] >> >>")))
+    # 12 是空号，故意留个洞，验证 xref 缺失条目不会影响解析
+    write(os.path.join(out, "pdf-links.pdf"), _xref_table_pdf(objs, 1))
+
+    # ---- 变体 2：第 1 页旋转 90 度
+    robjs = []
+    robjs.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
+    robjs.append((2, b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 /MediaBox [0 0 612 792] >>"))
+    robjs.append((3, (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 "
+                      b"/Resources << >> /Contents 4 0 R /Annots [10 0 R] >>")))
+    robjs.append((4, _stream(_page_ops(page_w, page_h, "p1"))))
+    robjs.append((5, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     b"/Resources << >> /Contents 6 0 R >>"))
+    robjs.append((6, _stream(_page_ops(page_w, page_h, "p2"))))
+    # 矩形 [100 600 300 700] → 归一化后经 90 度旋转
+    robjs.append((10, (b"<< /Type /Annot /Subtype /Link /Rect [100 600 300 700] "
+                       b"/Border [0 0 0] /Dest [5 0 R /Fit] >>")))
+    write(os.path.join(out, "pdf-links-rotated.pdf"), _xref_table_pdf(robjs, 1))
+
+    # ---- 变体 3：xref stream + 对象流
+    plain = []
+    plain.append((1, b"<< /Type /Catalog /Pages 2 0 R >>"))
+    plain.append((2, b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 /MediaBox [0 0 612 792] >>"))
+    plain.append((3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     b"/Resources << >> /Contents 10 0 R /Annots [7 0 R] >>"))
+    plain.append((5, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                     b"/Resources << >> /Contents 11 0 R >>"))
+    plain.append((7, b"<< /Type /Annot /Subtype /Link /Rect [100 600 300 700] "
+                     b"/Border [0 0 0] /Dest [5 0 R /XYZ 0 792 0] >>"))
+    # 内容流本身是 stream，不能塞进 ObjStm（会变成普通字典，PdfRenderer 打不开），
+    # 所以结构对象走对象流，内容流仍作普通对象写在文件里。
+    stream_objs = [
+        (10, _stream(_page_ops(page_w, page_h, "p1"))),
+        (11, _stream(_page_ops(page_w, page_h, "p2"))),
+    ]
+    write(os.path.join(out, "pdf-links-xrefstream.pdf"),
+          _xref_stream_mixed(plain, stream_objs, 1))
+
+    # ---- 变体 4：截断（只有前 60%）
+    good = _xref_table_pdf(objs, 1)
+    write(os.path.join(out, "broken", "pdf-links-truncated.pdf"), good[:len(good) * 6 // 10])
+
+
+
+def _xref_stream_mixed(plain_objs, stream_objs, root_num):
+    """对象流 + xref stream，同时还有普通流对象（内容流）。"""
+    import zlib
+
+    heads, bodies, off = [], [], 0
+    for num, body in plain_objs:
+        heads.append(b"%d %d" % (num, off))
+        bodies.append(body + b"\n")
+        off += len(body) + 1
+    header = b" ".join(heads) + b"\n"
+    stm_data = header + b"".join(bodies)
+    first = len(header)
+    stm_num = max([n for n, _ in plain_objs] + [n for n, _ in stream_objs]) + 1
+    xref_num = stm_num + 1
+    stm_packed = zlib.compress(stm_data)
+
+    out = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+    offs = {}
+    stm_off = len(out)
+    out += (b"%d 0 obj\n<< /Type /ObjStm /N %d /First %d /Filter /FlateDecode "
+            b"/Length %d >>\nstream\n" % (stm_num, len(plain_objs), first, len(stm_packed)))
+    out += stm_packed + b"\nendstream\nendobj\n"
+    for num, body in stream_objs:
+        offs[num] = len(out)
+        out += b"%d 0 obj\n" % num + body + b"\nendobj\n"
+
+    xref_off = len(out)
+    index_of = {num: i for i, (num, _) in enumerate(plain_objs)}
+    total = xref_num + 1
+    rows = bytearray()
+
+    def row(t, f2, f3):
+        rows.extend(bytes([t]))
+        rows.extend(int(f2).to_bytes(4, "big"))
+        rows.extend(int(f3).to_bytes(2, "big"))
+
+    for num in range(total):
+        if num == 0:
+            row(0, 0, 65535)
+        elif num in index_of:
+            row(2, stm_num, index_of[num])
+        elif num == stm_num:
+            row(1, stm_off, 0)
+        elif num == xref_num:
+            row(1, xref_off, 0)
+        elif num in offs:
+            row(1, offs[num], 0)
+        else:
+            row(0, 0, 0)
+
+    packed = zlib.compress(bytes(rows))
+    out += (b"%d 0 obj\n<< /Type /XRef /Size %d /W [1 4 2] /Index [0 %d] /Root %d 0 R "
+            b"/Filter /FlateDecode /Length %d >>\nstream\n"
+            % (xref_num, total, total, root_num, len(packed)))
+    out += packed + b"\nendstream\nendobj\n"
+    out += b"startxref\n%d\n%%%%EOF\n" % xref_off
+    return bytes(out)
+
+
 def broken(out):
     rng = random.Random(20261211)
     m = load_tool("make_test_pdf")
@@ -218,6 +403,7 @@ def main():
     docx(out)
     pptx(out)
     pdf(out)
+    pdf_links(out)
     broken(out)
     print("\n样本目录:", os.path.abspath(out))
     print("下一步: bash tools/bench/run.sh")

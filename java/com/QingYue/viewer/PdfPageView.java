@@ -84,6 +84,12 @@ public class PdfPageView extends ZoomScrollView {
     /** 总览面板打开时暂停正文渲染（省得为看不见的页排队）。 */
     private volatile boolean paused;
 
+    // ---- 内部链接（v2.9）
+    /** 页面上的链接矩形与目标页；解析不出来就是 null，点击退化成「切换工具栏」。 */
+    private volatile PdfLinks linkDoc;
+    /** 解析链接用的源文件（与渲染用的 fd 相互独立，互不影响）。 */
+    private File linkSource;
+
     // ---- 缩略图任务的作废机制（v2.6.6）
     // 缩略图和正文共用一条单线程队列：从总览点页跳过去时，队列里还压着十几个缩略图任务，
     // 目标页的渲染会排在它们后面（v2.3.1 修进度条时踩过同一类问题）。
@@ -354,6 +360,7 @@ public class PdfPageView extends ZoomScrollView {
             postError(text(R.string.pdf_failed, String.valueOf(e.getMessage())));
             return;
         }
+        linkSource = file;
         initRendererAsync();
     }
 
@@ -492,6 +499,8 @@ public class PdfPageView extends ZoomScrollView {
         scrollY = 0;
         zoom = 1f;
         renderStep = 4;
+        linkDoc = null;
+        linkSource = null;
         synchronized (lock) {
             if (renderer != null) {
                 try {
@@ -591,6 +600,8 @@ public class PdfPageView extends ZoomScrollView {
                     });
                     // 其余页的真实尺寸在后台分块补齐（用户开始滚动就停，避免重排跳动）
                     probePageSizes(opened, n, aspFinal, brokenFinal, missingFinal, gen);
+                    // 内部链接慢慢解析：比页尺寸更不急，失败了也只是点不动，不影响阅读
+                    if (linkSource != null) loadLinksAsync(linkSource, gen);
                 } catch (SecurityException se) {
                     postError(text(R.string.pdf_encrypted));
                 } catch (Throwable t) {
@@ -606,6 +617,82 @@ public class PdfPageView extends ZoomScrollView {
                 }
             }
         });
+    }
+
+    /**
+     * 后台解析内部链接。
+     *
+     * <p>为什么要等一会儿：解析要重新打开文件、走一遍 xref 和页树，对几百页的文档是
+     * 几十到几百毫秒的重活。首页渲染优先级更高，先让它把画面出来。</p>
+     *
+     * <p>失败了就保持 {@code linkDoc == null}，点击行为退回「切换工具栏」——
+     * 用户完全感觉不到链接功能缺失，但也不会因此打不开文档。</p>
+     */
+    private void loadLinksAsync(final File f, final int gen) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (gen != probeGen || closed) return;
+                final PdfLinks parsed = PdfLinks.load(f);
+                if (parsed == null) return;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != probeGen || closed || !ready) return;
+                        linkDoc = parsed;
+                    }
+                });
+            }
+        }, "pdf-links");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** 有没有解析出链接（探针与调试用）。 */
+    public boolean hasLinks() {
+        return linkDoc != null;
+    }
+
+    /**
+     * 点击进页面：先看是不是点在某个链接矩形上。
+     *
+     * <p>坐标换算全用比例：{@code pdf-links} 里存的是 0..1（左上原点），这里把
+     * 手指位置换算成同一个比例再问 {@link PdfLinks#targetAt}。这样不用关心 DPI、
+     * 缩放、页面尺寸，也不会因为「渲染分辨率变了」而错位。</p>
+     *
+     * @return true 表示已经跳页（这次点击不再切换工具栏）
+     */
+    @Override
+    protected boolean onContentTap(float contentX, float contentY) {
+        PdfLinks links = linkDoc;
+        if (links == null || !ready || pageTopZ1 == null || baseWidth <= 0) return false;
+        int page = pageAtContentY(contentY);
+        if (page < 0 || page >= pageCount || aspect == null) return false;
+        float h = baseWidth * aspect[page];
+        if (h <= 0) return false;
+        float nx = (contentX - pad) / baseWidth;
+        float ny = (contentY - pageTopZ1[page]) / h;
+        if (nx < 0f || nx > 1f || ny < 0f || ny > 1f) return false;
+        int target = links.targetAt(page, nx, ny);
+        if (target < 0 || target >= pageCount) return false;
+        jumpToPage(target);
+        return true;
+    }
+
+    /** 按 zoom=1 内容坐标找页；超过正文范围返回 -1（点在页间距或上下留白上）。 */
+    private int pageAtContentY(float cy) {
+        if (pageTopZ1 == null || aspect == null) return -1;
+        for (int i = 0; i < pageCount; i++) {
+            float top = pageTopZ1[i];
+            float bottom = top + baseWidth * aspect[i];
+            if (cy >= top && cy < bottom) return i;
+        }
+        return -1;
     }
 
     /**

@@ -87,4 +87,15 @@ public final class Prefs {
         if (key == null || key.isEmpty()) return;
         sp.edit().putInt("page2:" + Keys.digest(key), page).apply();
     }
+
+    /** 书签列表的原始串（格式见 {@link Bookmarks#encode}）。 */
+    public String bookmarks(String key) {
+        if (key == null || key.isEmpty()) return "";
+        return sp.getString("bm:" + Keys.digest(key), "");
+    }
+
+    public void setBookmarks(String key, String encoded) {
+        if (key == null || key.isEmpty()) return;
+        sp.edit().putString("bm:" + Keys.digest(key), encoded).apply();
+    }
 }

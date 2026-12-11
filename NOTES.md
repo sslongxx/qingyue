@@ -14,6 +14,9 @@
 | `QuickSteps` | 顶栏快捷条的倍率/字号档位表与档位换算 | 纯函数，有探针（v2.8.2） |
 | `ZipPaths` | zip 内路径查找：URL 解码 / 前导斜杠 / 文件名兜底 | 纯 `java.util.zip`，有探针（v2.8.4） |
 | `Keys` | 文档标识的 64 位摘要（阅读位置键 / 缓存名） | 纯函数，有探针（v2.8.4） |
+| `PdfObjects` | 最小 PDF 对象读取：xref 表 / xref 流 / 对象流 / Flate | 纯 `java.*` + RandomAccessFile，失败一律 null（v2.9） |
+| `PdfLinks` | 从 /Annots 提取链接矩形与目标页，坐标归一化 + 旋转 | 纯函数几何部分可测（v2.9） |
+| `Bookmarks` | 书签的编解码与增删（存 Prefs，不落文件） | 编解码纯函数，有探针（v2.9） |
 | `ZoomScrollView` | 连续滚动 + 缩放 + 惯性的**唯一实现** | 被两个阅读视图继承 |
 | `PdfPageView` | PDF：渲染、位图缓存、页面排版 | 继承 `ZoomScrollView` |
 | `TxtView` | TXT：字号、绘制、与后台排版的胶水 | 继承 `ZoomScrollView` |
@@ -1248,6 +1251,84 @@ v2.8.3 修绘制漏画时发现：表格一行里的多个单元格是逐个 `si
   `run_probe.sh com.QingYue.viewer.probe.PptxProbe /sdcard/bench-samples/pptx-grouped.pptx out`
   应看到「第 1 页 组标题 / 组内第一段 / 组内第二段 / 组外正文」四行。
 
+## 六点二十五、加功能：PDF 书签与内部链接（v2.9）
+
+前面几版都在「不加功能，把现有的做稳」。这次是真的加功能，也是第一次往 PDF 结构里伸手。
+
+### 88. PdfRenderer 只给一张图，想要结构只能自己读文件
+
+先把 API 面说清楚，免得下次又绕一圈：
+
+```java
+PdfRenderer(FileDescriptor / ParcelFileDescriptor)
+int getPageCount()
+Page openPage(int)      →  getWidth() getHeight() getIndex() render(Bitmap, Rect, Matrix, int)
+```
+
+就这些。**没有文本层、没有链接、没有大纲、没有密码参数、没有表单**。
+所以：
+
+- 「点链接跳页」不是「调用某个 API」，而是「自己解析 PDF 找到 /Annots」；
+- 「加密 PDF」不是「传个密码」，而是「解密后重写对象再落盘」——这也是为什么
+  文档里那条「加密 PDF 要独立项目」的判断是对的；
+- 「搜索文字」要自己解释 content stream + 字体编码，等于写半个引擎。
+
+这次只做了链接需要的那一小块：xref（表 + 流）、对象流、字典/数组/引用、FlateDecode。
+约 900 行，覆盖 `/Rect` + `/Dest` 够用，别的一概不碰。
+
+**降级是硬要求**：`open()` 失败返回 null，`get()` 失败返回 null，任何异常都吞掉。
+调用方拿不到就当「这份文档没有链接」，点击退回切换工具栏。这一点必须先写进代码，
+再写功能——否则「锦上添花」会变成「打不开文档」。
+
+### 89. CropBox 不是 MediaBox，链接坐标却是用户空间
+
+页面上真正显示的区域是 `/CropBox`（印刷厂裁切线），没写才是 `/MediaBox`。
+但链接的 `/Rect` 用的是「默认用户空间」，原点跟着 MediaBox 走。
+
+样例里 MediaBox 是 `[0 0 612 792]`、CropBox 是 `[36 36 576 756]`，于是：
+
+```
+nx = (rect.x - 36) / 540      ← 不是 /612
+ny = (756 - rect.y) / 720     ← 不是 /792
+```
+
+不减那 36 点，整页链接会偏半厘米到一厘米，表现为「点下去跳到相邻页」。
+
+继承也要注意：`/CropBox` `/MediaBox` `/Rotate` 都可以写在父节点 `/Pages` 上被所有子页继承，
+遍历页树时要把它们往下传，子节点有就覆盖。
+
+### 90. /Rotate 之后，坐标要跟着转，但归一化之后公式很干净
+
+`/Rotate 90` 的页面在屏幕上顺时针转了 90 度。链接矩形如果原样用，点上去全错位。
+
+先在页面内归一化成 `(u, v)`（左上原点），再按角度转：
+
+| 角度 | 映射 | 矩形四个角 |
+|---|---|---|
+| 90 | `(u,v) → (1-v, u)` | `{1-b, l, 1-t, r}` |
+| 180 | `(u,v) → (1-u, 1-v)` | `{1-r, 1-b, 1-l, 1-t}` |
+| 270 | `(u,v) → (v, 1-u)` | `{t, 1-r, b, 1-l}` |
+
+好处是**与页面原始宽高无关**：旋转会让宽高互换，但归一化坐标里不用管。
+验证用「左上角转到右上角」这种直觉检查：90 度时 `(0,0) → (1,0)`，对得上。
+
+### 91. 书签用「页码 + 分隔符」而不是 JSON
+
+零依赖项目里手写 JSON 解析，等于凭空多一处会出错的地方（转义、嵌套、数字格式）。
+书签只有两个字段，用 `页码<TAB>名称` 一行一条足够，而且**坏了只丢那一行**——
+`decode` 里每一行独立 try，解析失败就跳过。用户宁可少一个书签，也不想升级后全没了。
+
+代价是名称里不能有制表符和换行，`encode` 时压成空格。这一条有探针钉着：
+名称里塞 `\t` 和 `\n`，断言解码回来仍然是 2 条而不是 4 条。
+
+### 验证的边界
+
+- `PdfParseProbe` 41 条、`BookmarkProbe` 20 条，都做了红测试；
+- 四个样本覆盖：传统 xref 表 / xref stream + 对象流 / Rotate 90 / 截断损坏；
+- **真机没验证**：归一化坐标是按「PdfRenderer 渲染出的位图 = CropBox 区域」推的。
+  如果某个 Android 版本上它用的是 MediaBox（或者对 /Rotate 的处理和规范不一致），
+  链接会整体偏移。第一次真机测试要专门看一页 `/Rotate 90` 的扫描件。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
@@ -1330,6 +1411,8 @@ v2.8.3 修绘制漏画时发现：表格一行里的多个单元格是逐个 `si
     | `TxtDecodeProbe` / `EpubTextDiffProbe` | 改 TXT 分块解码 / EPUB 清洗 | 逐块、逐字节比对（见六点二十二） |
     | `ZipPathsProbe` | 改任何「按路径在 zip 里找条目」 | `%20` / 中文 / 前导斜杠 / `+` / 裸 `%` / 兜底，21 项（v2.8.4） |
     | `KeysProbe` | 改阅读位置键或缓存文件名 | 稳定性、定长、`Aa`/`BB` 不撞、10 万条无碰撞（v2.8.4） |
+    | `PdfParseProbe` | 改 PDF 解析或链接坐标 | xref 表 / xref 流 / 对象流 / CropBox / Rotate / 坏文件，41 项（v2.9） |
+    | `BookmarkProbe` | 改书签格式 | 往返、分隔符注入、坏行、去重排序，20 项（v2.9） |
 
     最省事的是直接跑回归脚本（会自己编译并跑上面全部纯逻辑探针）：
 
@@ -1342,8 +1425,8 @@ v2.8.3 修绘制漏画时发现：表格一行里的多个单元格是逐个 `si
     ```sh
     J=build/probe-jvm && mkdir -p $J && JAR=$HOME/android-sdk/platforms/android-34/android.jar
     javac -encoding UTF-8 -source 8 -target 8 -nowarn -bootclasspath $JAR -d $J \
-      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding,ImageScale,ZipPaths,Keys}.java \
-      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe,ImageScaleProbe,ZipPathsProbe,KeysProbe}.java
+      java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding,ImageScale,ZipPaths,Keys,PdfObjects,PdfLinks,Bookmarks}.java \
+      tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe,ImageScaleProbe,ZipPathsProbe,KeysProbe,PdfParseProbe,BookmarkProbe}.java
     for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe ImageScaleProbe ZipPathsProbe KeysProbe; do
       java -cp $J:$JAR com.QingYue.viewer.probe.$p | tail -1
     done
@@ -1356,6 +1439,7 @@ v2.8.3 修绘制漏画时发现：表格一行里的多个单元格是逐个 `si
 | 项 | 说明 |
 |---|---|
 | 设备侧基线还没跑过 | `tools/probe/BenchProbe.java` 只做了编译验证（含全量探针 + 主源码一起 javac），没有 Android 环境所以没跑出真机数字。第一次在有设备的机器上跑 `run_probe.sh` 时要把结果补进六点二十一的表。 |
+| PDF 链接坐标没在真机验证 | 归一化公式假设「PdfRenderer 渲染出来的位图就是 CropBox 区域」。探针只能证明公式自洽（手算期望值），证明不了和 Android 实现一致。真机要专门看一页 `/Rotate 90` 的扫描件，点链接跳的是不是对的页。 |
 | PPTX 组合修复没有自动回归 | `PptxLoader` 依赖 `android.util.Xml`，JVM 上是 stub，写不了纯 JVM 探针。样本已备好（`build/bench-samples/pptx-grouped.pptx`，组内 2 段文字），真机跑一次 `PptxProbe` 即可确认。同理，`DocxLoader` 的多级编号组装（`nextMarker` 取 `values` 那几行）也只在纯函数层钉住了 `marker`，端到端没有跑过。 |
 | `PptxLoader` 的 7 个 `while (depth > 0)` 只加了一半的 END_DOCUMENT 保护 | `walkShapes` 加了，`parseShape` / `parseParagraph` / `parseRun` 等还没加。KXmlParser 在文档截断时会抛 `XmlPullParserException`（不是死循环），所以目前不会卡住，但换成别的解析器就不一定。 |
 | `htmlToText` 仍是 10 遍全串扫描 | 六点二十二证明了"合并成复杂 alternation"更慢，正确解法是单遍状态机（一次遍历完成标签删除/替换 + 实体 + 空白归一），估计 2~3 倍。但边界多（属性里的 `>`、自闭合、注释、script 内容），必须有真机回归再动。 |

@@ -70,4 +70,17 @@
     <string name="keep_screen_on">阅读时常亮</string>
     <string name="keep_screen_on_off">关闭常亮</string>
     <string name="night_dim">暗色</string>
+
+    <!-- PDF 书签与内部链接（v2.9） -->
+    <string name="bookmark_add">加书签</string>
+    <string name="bookmark_remove">取消本页书签</string>
+    <string name="bookmark_list">书签列表</string>
+    <string name="bookmark_empty">这份文档还没有书签</string>
+    <string name="bookmark_name_title">书签名称</string>
+    <string name="bookmark_added">已加书签</string>
+    <string name="bookmark_deleted">已删除书签</string>
+    <string name="bookmark_page_default">第 %1$d 页</string>
+    <string name="bookmark_delete_title">删除这个书签？</string>
+    <string name="bookmark_delete_msg">「%1$s」</string>
+    <string name="delete">删除</string>
 </resources>
