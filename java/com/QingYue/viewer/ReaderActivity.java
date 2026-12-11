@@ -550,7 +550,11 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     /** 当前页有书签就删，没有就弹输入框起个名字。 */
     private void toggleBookmark() {
         int page = pageView.currentPage();
-        if (page < 0) return;
+        if (page < 0) {
+            // 静默返回会让人以为按钮坏了；这里明确说一句
+            Toast.makeText(this, R.string.overview_unavailable, Toast.LENGTH_SHORT).show();
+            return;
+        }
         List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
         if (Bookmarks.has(list, page)) {
             Bookmarks.remove(list, page);
@@ -806,11 +810,14 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
             final int curPage = pageView.currentPage();
-            final boolean marked = Bookmarks.has(Bookmarks.load(prefs, docKey), curPage);
+            // 文档还没就绪时 currentPage() 是 -1，直接拼「第 0 页」会是个明显的显示错误
+            final boolean pageReady = curPage >= 0;
+            final boolean marked = pageReady && Bookmarks.has(Bookmarks.load(prefs, docKey), curPage);
             rows.add(ReaderMorePanel.row(R.drawable.ic_bookmark,
                     getString(marked ? R.string.bookmark_remove : R.string.bookmark_add),
-                    marked ? "去掉第 " + (curPage + 1) + " 页的书签"
-                            : "记下第 " + (curPage + 1) + " 页，可改名",
+                    !pageReady ? getString(R.string.overview_unavailable)
+                            : (marked ? "去掉第 " + (curPage + 1) + " 页的书签"
+                                    : "记下第 " + (curPage + 1) + " 页，可改名"),
                     new Runnable() {
                         @Override
                         public void run() {
