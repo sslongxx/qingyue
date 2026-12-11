@@ -57,7 +57,6 @@ public final class PdfLinks {
     private final List<Integer> rotates = new ArrayList<>();
     /** Catalog 的命名目标表（/Dests），懒解析。 */
     private Map<String, Object> namedDests;
-    private PdfObjects doc;
 
     private PdfLinks() {
     }
@@ -72,9 +71,7 @@ public final class PdfLinks {
         if (o == null) return null;
         try {
             PdfLinks p = new PdfLinks();
-            p.doc = o;
             if (!p.parse(o)) return null;
-            p.doc = null;
             int n = 0;
             for (List<Link> ls : p.pages) n += ls.size();
             return n > 0 ? p : null;

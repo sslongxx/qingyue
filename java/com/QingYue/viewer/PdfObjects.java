@@ -101,7 +101,18 @@ public final class PdfObjects {
     // ---------------------------------------------------------------- 状态
 
     private static final int MAX_XREF_DEPTH = 32;      // 增量更新的 /Prev 链
+    /** 数组/字典的嵌套上限：畸形文件能写出几万层 "[[[[…]]]]"，递归下去就是 StackOverflowError。 */
+    private static final int MAX_PARSE_DEPTH = 64;
     private static final int MAX_STREAM_BYTES = 32 << 20; // 解压后上限，防 zip bomb
+    /**
+     * /Length 缺失时，向后扫描 endstream 的最大范围。
+     *
+     * <p>原来是 32 MB，但 /Length 写成间接引用（{@code /Length 12 0 R}）在真实 PDF 里
+     * 并不罕见，这种流每个都会走到扫描路径。一次分配 32 MB，几百个流下来就是几个 GB，
+     * 低端机直接 OOM。压到 4 MB 仍然覆盖绝大多数流，超出的直接放弃——链接不在流里，
+     * 丢一个流不影响功能。</p>
+     */
+    private static final int SCAN_MAX_BYTES = 4 << 20;
 
     private final RandomAccessFile raf;
     private final long fileLen;
@@ -514,7 +525,9 @@ public final class PdfObjects {
      */
     private Object parseAt(long offset, int expectNum) {
         try {
-            int headLen = (int) Math.min(65536L, fileLen - offset);
+            // 16 KB 足够放下绝大多数对象的字典；更大的内容是流数据，按 /Length 单独读，
+            // 不必每个对象都分配 64 KB（500 页的文档就是几十 MB 的垃圾）
+            int headLen = (int) Math.min(16384L, fileLen - offset);
             if (headLen <= 0) return null;
             byte[] head = readAt(offset, headLen);
             if (head.length == 0) return null;
@@ -527,6 +540,7 @@ public final class PdfObjects {
             if (expectNum >= 0 && num != expectNum) return null;
             if (!p.expect("obj")) return null;
             Object v = p.parse();
+            if (p.tooDeep) return null;
             if (!(v instanceof Map)) return v;
             if (!p.tryKeyword("stream")) return v;
 
@@ -555,12 +569,12 @@ public final class PdfObjects {
         }
     }
 
-    /** /Length 缺失或不可信时，从流起点开始找 endstream（最多 32 MB）。 */
+    /** /Length 缺失或不可信时，从流起点开始找 endstream（最多 {@link #SCAN_MAX_BYTES}）。 */
     private byte[] scanToEndstream(long dataStart, byte[] head, int atInHead) {
         try {
             long avail = fileLen - dataStart;
             if (avail <= 0) return new byte[0];
-            int want = (int) Math.min(MAX_STREAM_BYTES, avail);
+            int want = (int) Math.min(SCAN_MAX_BYTES, avail);
             byte[] all = (atInHead + want <= head.length) ? head : readAt(dataStart, want);
             int from = (all == head) ? atInHead : 0;
             int es = indexOf(all, "endstream", from);
@@ -637,6 +651,8 @@ public final class PdfObjects {
     private static final class Parser {
         private final String s;
         private int pos;
+        /** 嵌套超过上限时置位：调用方据此丢弃整个对象，而不是拿着半截结构继续用。 */
+        private boolean tooDeep;
 
         Parser(String s, int pos) {
             this.s = s;
@@ -659,11 +675,17 @@ public final class PdfObjects {
 
         long readLong(long def) {
             skipWhite();
+            int before = pos;
             int start = pos;
             if (pos < s.length() && (s.charAt(pos) == '-' || s.charAt(pos) == '+')) pos++;
             int digits = pos;
             while (pos < s.length() && Character.isDigit(s.charAt(pos))) pos++;
-            if (pos == digits) return def;
+            if (pos == digits) {
+                // 只有一个孤立的 '-' 或 '+'：指针必须退回去，否则后面的 keyword
+                // （true/false/null）会从一个被吃掉符号的位置开始比对，整段错乱
+                pos = before;
+                return def;
+            }
             try {
                 return Long.parseLong(s.substring(start, pos));
             } catch (NumberFormatException e) {
@@ -693,15 +715,29 @@ public final class PdfObjects {
 
         /** 解析一个值；遇到无法识别的内容返回 null。 */
         Object parse() {
+            return parse(0);
+        }
+
+        /**
+         * @param depth 数组/字典的嵌套层数。超过 {@link #MAX_PARSE_DEPTH} 就置
+         *              {@link #tooDeep} 并返回 null —— 递归深度是畸形文件最容易打爆的地方，
+         *              而 StackOverflowError 在 {@code catch (Throwable)} 里虽然接得住，
+         *              栈解开的过程中再分配内存未必安全，不如一开始就不让它发生。
+         */
+        Object parse(int depth) {
+            if (depth > MAX_PARSE_DEPTH) {
+                tooDeep = true;
+                return null;
+            }
             skipWhite();
             if (pos >= s.length()) return null;
             char c = s.charAt(pos);
             if (c == '<') {
-                if (pos + 1 < s.length() && s.charAt(pos + 1) == '<') return parseDict();
+                if (pos + 1 < s.length() && s.charAt(pos + 1) == '<') return parseDict(depth + 1);
                 return parseHexString();
             }
             if (c == '(') return parseLiteralString();
-            if (c == '[') return parseArray();
+            if (c == '[') return parseArray(depth + 1);
             if (c == '/') return new Name(readName());
             if (c == ']' || c == '>' || c == '}') return null;
 
@@ -776,7 +812,7 @@ public final class PdfObjects {
             return sb.toString();
         }
 
-        private Map<String, Object> parseDict() {
+        private Map<String, Object> parseDict(int depth) {
             pos += 2;   // <<
             Map<String, Object> m = new LinkedHashMap<>();
             while (true) {
@@ -789,18 +825,18 @@ public final class PdfObjects {
                 if (s.charAt(pos) != '/') {
                     // 键不是名字（损坏的字典）：跳过一个值。必须保证 pos 前进，否则死循环
                     int before = pos;
-                    parse();
+                    parse(depth);
                     if (pos == before) pos++;
                     continue;
                 }
                 String key = readName();
-                Object val = parse();
+                Object val = parse(depth);
                 m.put(key, val);
             }
             return m;
         }
 
-        private List<Object> parseArray() {
+        private List<Object> parseArray(int depth) {
             pos++;      // [
             List<Object> a = new ArrayList<>();
             while (true) {
@@ -811,7 +847,7 @@ public final class PdfObjects {
                     break;
                 }
                 int before = pos;
-                Object v = parse();
+                Object v = parse(depth);
                 if (pos == before) break;      // 没有进展，避免死循环
                 a.add(v);
             }
