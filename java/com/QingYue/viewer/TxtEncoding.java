@@ -64,4 +64,82 @@ public final class TxtEncoding {
         }
         return zeros > length / 4;
     }
+
+    // ------------------------------------------------------------ 分块解码（本轮性能整理）
+
+    /**
+     * 建一个「宽容」的解码器：非法字节替换成 U+FFFD，而不是抛异常。
+     *
+     * 和 {@code new String(bytes, charset)} 的默认行为一致，区别是这个可以跨块复用。
+     * 一本 9 MB 的书按 192 KB 切块要解 50 次，每次 {@code new String} 都新建一次
+     * CharsetDecoder —— 实测这一步占打开 GB18030 大文件解码时间的 13% 左右。
+     */
+    public static CharsetDecoder newBlockDecoder(Charset cs) {
+        return cs.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE);
+    }
+
+    /**
+     * 解一块字节，输出与 {@code new String(b, off, len, cs)} 逐字符一致。
+     *
+     * 任何异常或缓冲不够都退回 {@code new String}：这条路径是"优化"，不能成为
+     * "新的失败点"。{@code buf} 由调用方持有，容量按常见块大小分配；
+     * 超长单行块（最大 4 MB）会自然走到回退分支，结果仍然正确。
+     */
+    public static String decodeBlock(byte[] b, int off, int len, Charset cs,
+                                     CharsetDecoder dec, CharBuffer buf) {
+        if (dec == null || buf == null || len <= 0 || buf.capacity() < len + 16) {
+            return new String(b, off, len, cs);
+        }
+        try {
+            buf.clear();
+            dec.reset();
+            CoderResult cr = dec.decode(ByteBuffer.wrap(b, off, len), buf, true);
+            if (cr.isOverflow()) return new String(b, off, len, cs);
+            dec.flush(buf);
+            buf.flip();
+            return buf.toString();
+        } catch (Throwable t) {
+            return new String(b, off, len, cs);
+        } finally {
+            try {
+                dec.reset();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 在 UTF-8 字节里找一个"不会把字符切开"的切点 ≤ n（本轮修）。
+     *
+     * 以前 TxtDocument 的判断只回退末尾的续字节：{@code while (b[n-1] 是续字节) n--}。
+     * 这漏掉了"切点正好落在字符首字节之后"的情况 —— 此时 b[n-1] 是首字节、不是续字节，
+     * 于是原样切下去，两半各解出一个 U+FFFD。4 MB 单行 TXT 会走到这条强制切分路径，
+     * 每切一次就多两个替换符（基线里 1.58 MB 单行样本多出 18 个字符就是这么来的）。
+     *
+     * 正确做法：先找到末尾那个字符的首字节，再按首字节算出它需要几字节；
+     * 放得下就保留 n，放不下就退到首字节之前。
+     *
+     * @return 切点，可能为 0（整块都放不下一个完整字符）；调用方需自行兜底
+     */
+    public static int safeUtf8Cut(byte[] b, int n) {
+        if (b == null || n <= 0) return 0;
+        if (n > b.length) n = b.length;
+        int i = n;
+        while (i > 0 && (b[i - 1] & 0xC0) == 0x80) i--;   // i = 末尾字符的首字节位置 + 1
+        if (i == 0) return n;                             // 全是续字节：异常数据，原样交给解码器
+        int lead = b[i - 1] & 0xFF;
+        int need = utf8Length(lead);
+        return (i - 1 + need <= n) ? n : i - 1;
+    }
+
+    /** 按 UTF-8 首字节判断该字符占几字节；非法首字节按 1 字节算，由解码器替换。 */
+    private static int utf8Length(int lead) {
+        if ((lead & 0x80) == 0) return 1;
+        if ((lead & 0xE0) == 0xC0) return 2;
+        if ((lead & 0xF0) == 0xE0) return 3;
+        if ((lead & 0xF8) == 0xF0) return 4;
+        return 1;
+    }
 }

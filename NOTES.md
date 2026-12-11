@@ -986,9 +986,9 @@ bash tools/run_probe.sh com.QingYue.viewer.BenchProbe /sdcard/bench-samples 3
 |---|---|---|---|---|
 | `epub-long.epub` | 200 章 / 595 KB | `html-to-text` | 60.8 | 24.2 |
 | `epub3-long.epub` | 101 章 / 291 KB | `html-to-text` | 10.6 | 10.1 |
-| `txt-big-utf8.txt` | 9.65 MB / 488 万字 | `decode` | 16.4 | 13.9 |
-| `txt-big-gb18030.txt` | 7.32 MB / 488 万字 | `decode` | 46.6 | 19.5 |
-| `txt-oneline.txt` | 1.58 MB 单行 | `decode` | 2.3 | 2.3 |
+| `txt-big-utf8.txt` | 9.65 MB / 488 万字 | `decode-blocks` | 16.4 | 10.1 |
+| `txt-big-gb18030.txt` | 7.32 MB / 488 万字 | `decode-blocks` | 30.9 | 11.5 |
+| `txt-oneline.txt` | 1.58 MB 单行 | `decode-blocks` | 1.9 | 1.7 |
 | `docx-heavy.docx` | 3000 段 + 20×6 表格 | 主 XML 读取（1.26 MB） | 4.5 | 1.3 |
 
 读法：
@@ -996,7 +996,73 @@ bash tools/run_probe.sh com.QingYue.viewer.BenchProbe /sdcard/bench-samples 3
   手机的绝对值用 `BenchProbe` 补。分段口径一致，所以两段能拼成一条完整的打开链路。
 - `cold` 含 JIT 预热与首次 zip 目录读取，最接近用户第一次打开；`best` 用来判断"这段有没有被改慢"。
 - `heapKb` 是 `System.gc()` 前后的 retained 堆差，噪声大，只看数量级；设备侧改用 native 堆。
-- GB18030 解码比 UTF-8 慢（46.6 vs 16.4 cold），大文件中文编码是个值得留意的成本点。
+- GB18030 解码比 UTF-8 慢（30.9 vs 16.4 cold），大文件中文编码是个值得留意的成本点。
+- `decode-blocks` 按 `TxtDocument` 的真实切块方式（192 KB、切在换行后、长行回退续字节）测，
+  和早期"整块 `new String`"的口径**不可直接比**；改口径就是为了让基线等于 App 的实际路径。
+
+## 六点二十二、第二步：一次被证伪的优化，一次成立的优化
+
+### 被证伪：合并 `htmlToText` 的正则遍历
+
+**假设**：这段清洗对每章跑 10 遍全串 `replaceAll`（script、注释、br、块级、hr、td、标签、
+实体、行内空白、换行两侧、连续空行），合并成 5 遍应该省三四成。
+
+**做法**：script/注释合成一条 alternation，br/块级/hr 合成一条，行内空白与换行两侧合成一条；
+用 `EpubTextDiffProbe`（301 章真实书稿 + 20 条边界样本）逐字节盯着。
+
+**结果**：新旧各跑 7 轮，旧实现 best **19.1 ms**，新实现 **22.5 ms** —— 更慢。cold 也从 54.6 涨到 60.0。
+
+**原因**：交替正则每次尝试多个分支的回溯成本、以及 `appendReplacement` 的逐次回调开销，
+超过了省下来的那几遍线性扫描。短字符串上，多条简单 pattern 的顺序执行往往快过一条复杂 alternation。
+
+**处理**：整段回退（`git checkout`）。差分探针保留，以后再动这段至少有一张 321 条用例的网。
+红绿测试做过：把 `</td>` 的替换从 `" "` 改成 `""`，探针立刻在 edge#8 报出首个差异。
+
+### 成立：TXT 分块解码复用 `CharsetDecoder`
+
+**依据**：一本 9 MB 的书按 192 KB 切块要解 50 次，`new String(bytes, charset)` 每次都新建一次
+解码器；基线与分解脚本都指向"解码是打开 TXT 的固定成本"。
+
+**做法**：`TxtEncoding.newBlockDecoder` + `TxtEncoding.decodeBlock`（纯函数，JVM 可测），
+`TxtDocument` 只负责持有复用件；缓冲按文件长度分配，超长单行块自动退回 `new String`。
+
+**结果**（同一分块口径，5 轮取最好）：
+
+| 编码 | `new String` | 复用解码器 | 变化 |
+|---|---|---|---|
+| UTF-8 | 12.4 ms | 9.4 ms | −24% |
+| GB18030 | 12.5 ms | 11.3 ms | −10% |
+| UTF-16LE（单行样本） | 2.7 ms | 1.5 ms | −44% |
+
+**一致性**：123 个块逐字符 `equals` 全等，覆盖 UTF-8 / GB18030 / UTF-16LE 和截断 UTF-8 坏样本。
+**兜底**：缓冲不够、解码器为空、任何异常，一律退回 `new String` —— 优化不能变成新的失败点。
+
+### 顺带修掉的 bug：4 MB 单行 TXT 的强制切点会切开字符
+
+**怎么发现的**：把基线改成按真实切块测之后，1.58 MB 单行样本解出 792 018 个字符，
+而原文是 792 000 个 —— 多出的 18 个正好是 9 个块边界 × 2。
+
+**根因**：`TxtDocument.safeCut` 只会回退"末尾是续字节"的情况
+（`while (b[n-1] & 0xC0 == 0x80) n--`）。如果切点正好落在字符首字节**之后**，
+`b[n-1]` 是首字节、不是续字节，循环一次都不进，于是原样切下去；
+前一截缺尾巴、后一截以续字节开头，各解出一个 U+FFFD，一次切分多两个字符。
+普通文本的块边界都在换行后，碰不到；只有超过 4 MB 的无换行块走强制切分才会中招。
+
+**修法**：抽成 `TxtEncoding.safeUtf8Cut` —— 先找到末尾字符的首字节，按首字节算出它要几字节，
+放得下就保留 n，放不下就退到首字节之前。`TxtDocument` 和两个基准工具共用同一个函数，
+避免"探针自己切得比 App 好"这种假通过。
+
+**验证**：单行样本字符数回到 792 000；`TxtDecodeProbe` 增加"分块解码总字符数 == 整段字符数"
+这条断言，123 个块全过。
+
+### 这一步的结论
+
+EPUB 清洗的 10 步耗时是**均匀**的（每步 1.2~3 ms），没有单点热点，所以"挑最贵的一步优化"无效；
+要再快只能做单遍扫描（手写状态机把 10 遍并成 1 遍），估计 2~3 倍，但属性引号、自闭合、
+大小写等边界极多，在没法真机回归的前提下不做，记进欠债表。
+
+这一轮真正的产出是：**1 个成立的性能优化（-24% / -10%）+ 1 个真实 bug 修复**，
+以及一个被证伪并回退的假设。后者的价值不比前者小 —— 它省下了以后有人再走一遍这条路的成本。
 
 ## 七、改代码时的规矩
 
@@ -1094,6 +1160,7 @@ bash tools/run_probe.sh com.QingYue.viewer.BenchProbe /sdcard/bench-samples 3
 | 项 | 说明 |
 |---|---|
 | 设备侧基线还没跑过 | `tools/probe/BenchProbe.java` 只做了编译验证（含全量探针 + 主源码一起 javac），没有 Android 环境所以没跑出真机数字。第一次在有设备的机器上跑 `run_probe.sh` 时要把结果补进六点二十一的表。 |
+| `htmlToText` 仍是 10 遍全串扫描 | 六点二十二证明了"合并成复杂 alternation"更慢，正确解法是单遍状态机（一次遍历完成标签删除/替换 + 实体 + 空白归一），估计 2~3 倍。但边界多（属性里的 `>`、自闭合、注释、script 内容），必须有真机回归再动。 |
 | `ReaderActivity` 969 行（v2.8.2 前 1044） | v2.8.2 已把格式分发（`routeByType`）、后台加载（`BackgroundLoad`）、外部文件复制（`IncomingFiles`）拆出去；剩下是顶栏/快捷条、⋯ 面板、页面总览开关和几个弹窗，都绑着界面状态。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
 | ⋯ 面板与几个弹窗仍在 `ReaderActivity` 内 | `showMorePanel`（约 70 行）、`showJumpDialog`、`showParagraphText`、目录弹窗都直接持有 Activity 的 View。要拆可先做「只构建 View、回调由 Activity 给」的 `ReaderTocPanel` / `ReaderJumpDialog`，和已有的 `ReaderMorePanel` 同一种做法。 |
 | `PdfPageView` 的位图缓存仍在类内（约 150 行） | 可以抽成 `PageRasterCache`。没做是因为并发细节多，收益是"更短"而不是"更对"。 |

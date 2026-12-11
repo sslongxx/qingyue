@@ -9,7 +9,9 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -40,6 +42,9 @@ import java.util.zip.ZipFile;
  * 默认样本目录 build/bench-samples（由 tools/bench/make_samples.py 生成，不入库）。
  */
 public final class Bench {
+
+    /** 与 TxtDocument.CHUNK_BYTES 保持一致：基线必须模拟真实切块，而不是理想整块。 */
+    private static final int CHUNK = 192 * 1024;
 
     /** 一次测量：返回一个想记下来的量（字符数、条目数……），没有就返回 -1。 */
     private interface Task {
@@ -143,10 +148,39 @@ public final class Bench {
         det.detail = utf8 ? "utf-8" : "fallback-gb18030";
         rows.add(det);
 
-        Row dec = row(name, data.length, "decode");
+        // 按 TxtDocument 的真实切块方式（192 KB、切在换行后）解码，
+        // 与 App 打开文件走的是同一条路径，不是"整块 new String"的理想情况。
+        Row dec = row(name, data.length, "decode-blocks");
         Charset cs = utf8 ? Charset.forName("UTF-8") : Charset.forName("GB18030");
-        time(dec, () -> (long) new String(data, cs).length());
-        dec.detail = "chars=" + new String(data, cs).length();
+        final long[] chars = new long[1];
+        time(dec, () -> {
+            CharsetDecoder d = TxtEncoding.newBlockDecoder(cs);
+            CharBuffer buf = CharBuffer.allocate(CHUNK * 2 + 16);
+            long n = 0;
+            int start = 0;
+            while (start < data.length) {
+                int end = Math.min(data.length, start + CHUNK);
+                int cut = end;
+                for (int i = end - 1; i > start; i--) {
+                    if (data[i] == '\n') {
+                        cut = i + 1;
+                        break;
+                    }
+                }
+                if (cut <= start) cut = end;
+                // 没有换行的超长行：像 TxtDocument.safeCut 那样退回 UTF-8 续字节，
+                // 否则模拟出来的字符数会比 App 里多几个替换符。
+                if (cut == end && utf8) {
+                    int sc = TxtEncoding.safeUtf8Cut(data, end);
+                    if (sc > start) cut = sc;
+                }
+                n += TxtEncoding.decodeBlock(data, start, cut - start, cs, d, buf).length();
+                start = cut;
+            }
+            chars[0] = n;
+            return n;
+        });
+        dec.detail = "chars=" + chars[0] + " blocks~" + ((data.length + CHUNK - 1) / CHUNK);
         rows.add(dec);
     }
 

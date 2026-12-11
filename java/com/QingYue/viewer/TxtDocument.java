@@ -5,7 +5,9 @@ import android.graphics.Paint;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
 
 /**
  * TXT 文档：分块读取 + 按宽度自动换行，只为「行」建索引，不把全文留在内存里。
@@ -51,6 +53,10 @@ final class TxtDocument {
     private String cachedChunkText;
     private int prevChunk = -1;
     private String prevChunkText;
+
+    /** 分块解码的复用件（本轮性能整理）：每块 new 一个 CharsetDecoder 是固定开销。 */
+    private CharsetDecoder blockDecoder;
+    private CharBuffer blockChars;
 
     volatile boolean cancelled;
     /** 文件太长，只索引了前 MAX_LINES 行。 */
@@ -142,6 +148,12 @@ final class TxtDocument {
             raf = new RandomAccessFile(file, "r");
             detectCharset(raf);
             length = raf.length();
+            blockDecoder = TxtEncoding.newBlockDecoder(charset);
+            // 常规块 192 KB，carry 拼起来的块最多两倍；更大的超长单行块在
+            // decodeBlock 里自动退回 new String，结果不变、只是不复用缓冲。
+            // 小文件按实际长度分配，不为一个 1 KB 的 txt 占 768 KB。
+            int cap = (int) Math.min(Math.max(length, 1L), (long) CHUNK_BYTES * 2) + 16;
+            blockChars = CharBuffer.allocate(cap);
 
             byte[] buf = new byte[CHUNK_BYTES];
             java.io.ByteArrayOutputStream carry = new java.io.ByteArrayOutputStream();
@@ -251,15 +263,13 @@ final class TxtDocument {
     /** 没有换行时找一个不会切坏多字节字符的位置。 */
     private int safeCut(byte[] b, int n) {
         if (utf16) return n & ~1;
-        int i = n;
-        while (i > 0 && (b[i - 1] & 0xC0) == 0x80) i--;   // 回退过 UTF-8 续字节
-        return i > 0 ? i : n;
+        return TxtEncoding.safeUtf8Cut(b, n);
     }
 
     private boolean consumeBlock(byte[] block, long byteStart, long byteEnd,
                                  Paint paint, float width) {
         if (cancelled) return false;
-        String text = new String(block, charset);
+        String text = TxtEncoding.decodeBlock(block, 0, block.length, charset, blockDecoder, blockChars);
         if (text.isEmpty()) return true;
 
         // 记录块：渲染时按字符偏移回读这一块
