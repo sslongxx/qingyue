@@ -1427,12 +1427,32 @@ ny = (756 - rect.y) / 720     ← 不是 /792
     javac -encoding UTF-8 -source 8 -target 8 -nowarn -bootclasspath $JAR -d $J \
       java/com/QingYue/viewer/{DocxModel,EpubLoader,QuickSteps,BackgroundLoad,DocTypes,DocItem,TxtEncoding,ImageScale,ZipPaths,Keys,PdfObjects,PdfLinks,Bookmarks}.java \
       tools/probe/{DocxMarkerProbe,EpubTextPureProbe,QuickStepsProbe,BackgroundLoadProbe,DocTypesProbe,ImageScaleProbe,ZipPathsProbe,KeysProbe,PdfParseProbe,BookmarkProbe}.java
-    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe ImageScaleProbe ZipPathsProbe KeysProbe; do
+    for p in DocxMarkerProbe EpubTextPureProbe QuickStepsProbe BackgroundLoadProbe DocTypesProbe \
+             ImageScaleProbe ZipPathsProbe KeysProbe PdfParseProbe BookmarkProbe; do
       java -cp $J:$JAR com.QingYue.viewer.probe.$p | tail -1
     done
     ```
     最后一行输出 `*_PROBE_RESULT=OK` 才算过；真机上照旧用 `run_probe.sh`。
     `DocItem` 引用了 `android.net.Uri`，所以编译时要带 `-bootclasspath $JAR`，运行时这些路径不碰它。
+
+21. **提交信息按「改了什么文件」写，不要用一个版本号盖住整个仓库**：
+
+    GitHub 的文件列表里，每个文件/目录旁边显示的不是「文件说明」，而是
+    **最后一次改动它的那条 commit message**。一个提交动了 18 个文件，
+    这 18 行就全变成同一句「功能：xxx（v2.9.0）」。
+
+    更糟的是错位：`RELEASING.md` 最后一次被改是在 v2.8.2 那个大提交里，
+    于是它在列表里显示「修掉 6 个真实 bug」——点进去却是发行流程文档。
+
+    所以：
+
+    - 按层拆提交（解析层 / 视图层 / 资源 / 探针 / 文档），一个提交别超过 6~8 个文件；
+    - message 用 `路径或模块: 做了什么` 开头，例如
+      `java/PdfLinks: 链接提取与坐标归一化`、`res: 加书签图标与文案`；
+    - 只有「版本号 + 文档」这类收尾工作，才允许一个提交覆盖多个顶层文件。
+
+    已经推上去的大提交**不要重写**（force push 会让别人本地历史分叉）。
+    下次动到某个文件时顺手单独提交一次，那一行自然就纠正了。
 
 ## 八、还欠着的债
 
