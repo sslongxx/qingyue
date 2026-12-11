@@ -49,11 +49,13 @@ javac -encoding UTF-8 -source 8 -target 8 -nowarn \
   -d "$WORK/classes" @"$WORK/sources.txt" 2> "$WORK/javac.err"
 set -e
 
-python3 - "$WORK/javac.err" "$API" <<'PY'
+python3 - "$WORK/javac.err" "$API" "$WORK/src/java" <<'PY'
+import glob
+import os
 import re
 import sys
 
-path, api = sys.argv[1], sys.argv[2]
+path, api, srcroot = sys.argv[1], sys.argv[2], sys.argv[3]
 lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
 
 # 允许清单：全部位于 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R 分支内
@@ -80,11 +82,28 @@ for f, ln, src in errors:
     print("  %s:%s  %s" % (f, ln, src))
 print()
 
+# 判断「这个调用有没有被 SDK_INT 守卫」：读源码，看错误行往上 5 行内有没有
+# `SDK_INT >= xxx`。以前只认硬编码的 API 30 清单，换个版本号（比如 O=26）就误报，
+# 而误报会训练人「看到红字就忽略脚本」，那这个脚本就白写了。
+def guarded_in_source(basename, lineno, src_text):
+    if any(a in src_text for a in ALLOWED):
+        return True
+    hits = glob.glob(os.path.join(srcroot, "**", basename), recursive=True)
+    if not hits:
+        return False
+    try:
+        sl = open(hits[0], encoding="utf-8", errors="replace").read().splitlines()
+    except Exception:
+        return False
+    n = int(lineno)
+    ctx = "\n".join(sl[max(0, n - 6):n])
+    return re.search(r"SDK_INT\s*(>=|>)\s*(Build\.VERSION_CODES\.\w+|\d+)", ctx) is not None
+
 bad = [(f, ln, src) for (f, ln, src) in errors
-       if not any(a in src for a in ALLOWED)]
+       if not guarded_in_source(f, ln, src)]
 
 guarded = len(errors) - len(bad)
-print("其中被 SDK_INT >= R 守护的 API 30 调用：%d 条（Android 8/9 上永不执行）" % guarded)
+print("其中被 SDK_INT 守卫的调用：%d 条（不满足条件的系统版本上不会执行）" % guarded)
 if not bad:
     print("✅ 通过：除上述守护调用外，没有任何未加守护的 %s 以上 API" % api)
     raise SystemExit(0)

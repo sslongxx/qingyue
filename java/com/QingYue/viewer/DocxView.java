@@ -458,7 +458,11 @@ public class DocxView extends ZoomScrollView {
         StaticLayout.Builder b = StaticLayout.Builder.obtain(
                 text, 0, text.length(), tp, Math.max(16, Math.round(width)));
         b.setAlignment(layoutAlign(align));
-        if (align == DocxModel.ALIGN_JUSTIFY) {
+        if (align == DocxModel.ALIGN_JUSTIFY
+                && android.os.Build.VERSION.SDK_INT >= 26) {
+            // setJustificationMode 是 API 26 才有的；Android 7.x（minSdk 24）直接调会
+            // NoSuchMethodError，整个 docx 渲染崩在 buildLayout 里。
+            // 低版本退化成普通对齐，只是两端对齐的观感差一点。
             b.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD);
         }
         float mult = 1.15f;
