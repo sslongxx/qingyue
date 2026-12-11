@@ -318,6 +318,28 @@ def pdf_links(out):
     good = _xref_table_pdf(objs, 1)
     write(os.path.join(out, "broken", "pdf-links-truncated.pdf"), good[:len(good) * 6 // 10])
 
+    # ---- 变体 5：/Annots 里 200 层嵌套数组
+    # 递归解析不设上限就会 StackOverflowError；正确行为是「这一页解析不出来，整份没有链接」。
+    deep = b"[" * 200 + b"]" * 200
+    dobjs = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << >> /Contents 4 0 R /Annots " + deep + b" >>"),
+        (4, _stream(_page_ops(page_w, page_h, "p1"))),
+    ]
+    write(os.path.join(out, "broken", "pdf-deep-nest.pdf"), _xref_table_pdf(dobjs, 1))
+
+    # ---- 变体 6：字典里出现孤立的 '-'（旧实现的 readLong 会把指针推过它）
+    dashobjs = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Junk - "
+            b"/Resources << >> /Contents 4 0 R >>"),
+        (4, _stream(_page_ops(page_w, page_h, "p1"))),
+    ]
+    write(os.path.join(out, "broken", "pdf-lonely-dash.pdf"), _xref_table_pdf(dashobjs, 1))
+
 
 
 def _xref_stream_mixed(plain_objs, stream_objs, root_num):

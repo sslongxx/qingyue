@@ -157,6 +157,12 @@ public final class PdfParseProbe {
         check("非 PDF 文件返回 null",
                 PdfLinks.load(new File(dir, "broken/garbage.docx")) == null, null);
         check("空文件返回 null", PdfLinks.load(new File(dir, "broken/empty.epub")) == null, null);
+        // 这两个是「畸形结构不能把解析器搞崩」的回归：v2.9.0 之前
+        // Parser.parse 没有深度上限、readLong 失败还会把指针推过 '-'。
+        check("200 层嵌套的 /Annots 不崩溃", PdfLinks.load(
+                new File(dir, "broken/pdf-deep-nest.pdf")) == null, null);
+        check("字典里有孤立 '-' 不崩溃", PdfLinks.load(
+                new File(dir, "broken/pdf-lonely-dash.pdf")) == null, null);
         check("不存在的文件返回 null",
                 PdfLinks.load(new File(dir, "no-such-file.pdf")) == null, null);
 
