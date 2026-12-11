@@ -949,6 +949,55 @@ keytool -J-Duser.language=en -J-Duser.country=US -list -keystore "$KS" -storepas
 这个坑只有把源码包装进**中文名文件夹**（比如「轻阅2.8.2源代码包」）再解压构建时才会暴露，
 英文路径下一切正常，所以尤其容易漏测。
 
+## 六点二十一、性能基线：先量再改（v2.8.2 之后）
+
+以前每一版性能优化都是"用户说卡 → 找原因 → 修 → 再让用户试"，缺一份能放在手边的数字。
+这一节补齐量尺，原则是**先把耗时分段量出来，再决定改哪里**，不凭感觉动渲染和解析。
+
+### 两个工具，各量一半
+
+| 工具 | 跑在哪 | 量什么 |
+|---|---|---|
+| `tools/bench/Bench.java` | 任何装了 JDK 的机器（不需要 Android） | 纯计算：EPUB 的 `htmlToText`（去标签 + 实体解码）、TXT 的编码判定与全文解码、zip 目录与主 XML 读取 |
+| `tools/probe/BenchProbe.java` | 真机，走 `run_probe.sh` | 必须靠框架的部分：`PdfRenderer` 打开与首页渲染、`DocxLoader.load`、`TxtDocument.build` 折行 |
+
+之所以拆开：`Paint`、`PdfRenderer`、`android.util.Xml` 在普通 JVM 上都是 stub，调用即抛；
+而 EPUB 的正则清洗、TXT 的解码是纯 `java.*`，恰好能在 JVM 上量，也正是 v2.8.2 预编译正则那一刀的位置。
+两边输出**同一套 CSV 列**（`sample,bytes,stage,cold_ms,best_ms,heap_kb,detail`），可以直接 `cat` 到一起。
+
+### 用法
+
+```sh
+python3 tools/bench/make_samples.py        # 生成样本到 build/bench-samples/（已被 .gitignore 排除）
+bash tools/bench/run.sh                    # JVM 基线：表格 + baseline-jvm.csv
+bash tools/bench/run.sh <样本目录> 5        # 5 轮，cold 之外取 best 抗噪声
+
+# 设备侧（样本先 adb push 到 /sdcard/bench-samples）
+bash tools/run_probe.sh com.QingYue.viewer.BenchProbe /sdcard/bench-samples 3
+```
+
+样本生成只用 Python 标准库，PDF / EPUB 复用 `tools/make_test_pdf.py`、`make_test_epub.py`，
+不重复造写法；`broken/` 里是截断 PDF、伪装 docx、空 epub、无扩展名文件、截断 UTF-8 这五类坏文件。
+**坏样本必须落成一行 error，绝不能让基线中途退出** —— 否则"打不开"这个指标就量不到。
+
+### 首轮 JVM 基线（JDK 20，x86 桌面，3 轮）
+
+| 样本 | 规模 | 阶段 | cold ms | best ms |
+|---|---|---|---|---|
+| `epub-long.epub` | 200 章 / 595 KB | `html-to-text` | 60.8 | 24.2 |
+| `epub3-long.epub` | 101 章 / 291 KB | `html-to-text` | 10.6 | 10.1 |
+| `txt-big-utf8.txt` | 9.65 MB / 488 万字 | `decode` | 16.4 | 13.9 |
+| `txt-big-gb18030.txt` | 7.32 MB / 488 万字 | `decode` | 46.6 | 19.5 |
+| `txt-oneline.txt` | 1.58 MB 单行 | `decode` | 2.3 | 2.3 |
+| `docx-heavy.docx` | 3000 段 + 20×6 表格 | 主 XML 读取（1.26 MB） | 4.5 | 1.3 |
+
+读法：
+- 这些是**桌面 JVM** 的数，只能纵向比较（改动前后谁快谁慢），**不能当手机耗时**；
+  手机的绝对值用 `BenchProbe` 补。分段口径一致，所以两段能拼成一条完整的打开链路。
+- `cold` 含 JIT 预热与首次 zip 目录读取，最接近用户第一次打开；`best` 用来判断"这段有没有被改慢"。
+- `heapKb` 是 `System.gc()` 前后的 retained 堆差，噪声大，只看数量级；设备侧改用 native 堆。
+- GB18030 解码比 UTF-8 慢（46.6 vs 16.4 cold），大文件中文编码是个值得留意的成本点。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
@@ -1044,6 +1093,7 @@ keytool -J-Duser.language=en -J-Duser.country=US -list -keystore "$KS" -storepas
 
 | 项 | 说明 |
 |---|---|
+| 设备侧基线还没跑过 | `tools/probe/BenchProbe.java` 只做了编译验证（含全量探针 + 主源码一起 javac），没有 Android 环境所以没跑出真机数字。第一次在有设备的机器上跑 `run_probe.sh` 时要把结果补进六点二十一的表。 |
 | `ReaderActivity` 969 行（v2.8.2 前 1044） | v2.8.2 已把格式分发（`routeByType`）、后台加载（`BackgroundLoad`）、外部文件复制（`IncomingFiles`）拆出去；剩下是顶栏/快捷条、⋯ 面板、页面总览开关和几个弹窗，都绑着界面状态。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
 | ⋯ 面板与几个弹窗仍在 `ReaderActivity` 内 | `showMorePanel`（约 70 行）、`showJumpDialog`、`showParagraphText`、目录弹窗都直接持有 Activity 的 View。要拆可先做「只构建 View、回调由 Activity 给」的 `ReaderTocPanel` / `ReaderJumpDialog`，和已有的 `ReaderMorePanel` 同一种做法。 |
 | `PdfPageView` 的位图缓存仍在类内（约 150 行） | 可以抽成 `PageRasterCache`。没做是因为并发细节多，收益是"更短"而不是"更对"。 |
