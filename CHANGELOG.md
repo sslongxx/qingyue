@@ -1,5 +1,46 @@
 # 变更记录
 
+## v2.9.3 (versionCode 37) — targetSdk 36：适配 Android 15/16 的强制 edge-to-edge
+
+从 Android 15 起，**targetSdk >= 35 的应用会被系统强制 edge-to-edge**：窗口铺满整屏，
+系统不再替我们躲开状态栏和手势条。这一版把 targetSdk 提到 36（Android 16），
+并补上系统栏适配。
+
+### 改了什么
+
+新增 `SystemBars`：读 insets 里的状态栏 / 导航栏 / 刘海高度，补给贴边的控件。
+
+| 位置 | 原来 | 现在 |
+|---|---|---|
+| 阅读页顶栏胶囊 | 距顶 26dp | 26dp + 状态栏，正文顶部留白同步加 |
+| 底部调节条 | 距底 28dp | 28dp + 手势条 |
+| ⋯ 面板 | 距顶 82dp | 82dp + 状态栏 |
+| 总览标题栏 | 56dp | 56dp + 状态栏（关闭按钮不能被盖住） |
+| 首页标题区 | paddingTop 20dp | 20dp + 状态栏 |
+| 首页列表底部 | paddingBottom 8dp | 8dp + 手势条 |
+
+**系统栏图标颜色也跟着日夜走**：edge-to-edge 后状态栏背景是透明的，露出页面底色。
+日间是浅色底，必须让系统把时间、电量画成深色（`APPEARANCE_LIGHT_STATUS_BARS`），
+否则白字白底看不清。夜间反过来。
+
+**只在 API 35+ 生效**：Android 14 及以下系统已经给窗口加过 padding，再手动加一次
+就是双倍留白，所以低版本完全走原路径。
+
+### 还没处理的
+
+- **横屏三键导航在侧边**时，左右没有避让。悬浮胶囊本身有 12dp 边距，一般不至于贴边；
+  真机上如果挤到了再补 left/right。
+- 平板横屏的状态栏高度、刘海位置需要在真机上看，这里只是按 Android 的标准 insets 算。
+
+### 验证
+
+- `api_compat_check.sh 24` 通过（`WindowInsetsController` 等在 `SDK_INT >= 30` 守卫内）
+- 纯逻辑回归 9 组全过
+- 从零构建通过；`versionCode 37` / `2.9.3`；`aapt2 dump badging` 读回
+  `sdkVersion:'24'`、`targetSdkVersion:'36'`
+- 体积 314 715 → 314 715 字节（dex 涨了，被 4096 对齐吸收）
+- **UI 未验证**：这一版必须真机看，等红米 Pad Pro（Android 16）的实测结果
+
 ## v2.9.2 (versionCode 36) — 最低支持降到 Android 7.0
 
 `minSdk` 从 26（Android 8.0）降到 **24（Android 7.0）**，老机器也能装了。

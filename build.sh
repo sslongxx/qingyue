@@ -11,7 +11,7 @@
 #
 # 用法：  bash build.sh
 # 可选环境变量：
-#   ANDROID_JAR   默认 $HOME/android-sdk/platforms/android-34/android.jar
+#   ANDROID_JAR   默认 $HOME/android-sdk/platforms/android-36/android.jar
 #   WORK          构建工作目录，默认 $HOME/build/pdfviewer
 #   SIGN=0        跳过签名，只产出未签名 APK（CI / 调试用）
 #   KS / KS_PASS / KS_ALIAS   签名密钥；不设时按下面的「签名」一节自动查找
@@ -30,9 +30,9 @@ APP=pdfviewer
 # 产物文件名用新品牌；包名见 AndroidManifest（v2.1 起是 com.QingYue.viewer）
 BRAND=qingyue
 MIN_SDK=24
-TARGET_SDK=34
-VERSION_CODE=36
-VERSION_NAME="2.9.2"
+TARGET_SDK=36
+VERSION_CODE=37
+VERSION_NAME="2.9.3"
 
 APK_NAME="$BRAND-v$VERSION_NAME"
 WORK="${WORK:-$HOME/build/$APP}"
