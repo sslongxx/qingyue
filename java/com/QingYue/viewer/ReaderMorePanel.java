@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.List;
@@ -15,6 +16,10 @@ import java.util.List;
  * 阅读页的「⋯」浮层面板（v2.6.7 从 ReaderActivity 抽出来）。
  *
  * 职责只有一件：把「图标 + 标题 + 一句说明」的行摆进面板，并负责遮罩的淡入淡出。
+ *
+ * <p>面板本身是 {@link ScrollView}（v2.9.5 改）：PDF 模式下有 8 项，在 600dp 高的机器上
+ * 加起来超过一屏，之前的 wrap_content LinearLayout 会被父布局直接裁掉，
+ * 最后一项只剩半个字，而且滑不动、点不到。</p>
  * 至于有哪些行、点了做什么，由调用方（ReaderActivity）决定 —— 那边只负责
  * 按当前文档类型列菜单项，不再夹杂 View 构建代码。
  */
@@ -44,12 +49,16 @@ final class ReaderMorePanel {
     private static final int DANGER = 0xFFE0524D;
 
     private final Activity host;
-    private final LinearLayout panel;
+    /** 外层滚动容器：只负责「放不下时能滚」和显隐。 */
+    private final ScrollView panel;
+    /** 真正装行的容器。行要加在这里，不能加到 ScrollView 上（它只允许一个子 View）。 */
+    private final LinearLayout content;
     private final View scrim;
 
-    ReaderMorePanel(Activity host, LinearLayout panel, View scrim) {
+    ReaderMorePanel(Activity host, ScrollView panel, LinearLayout content, View scrim) {
         this.host = host;
         this.panel = panel;
+        this.content = content;
         this.scrim = scrim;
     }
 
@@ -59,8 +68,10 @@ final class ReaderMorePanel {
 
     void show(List<Row> rows) {
         if (panel == null || rows == null) return;
-        panel.removeAllViews();
+        content.removeAllViews();
         for (Row row : rows) addRow(row);
+        // 每次打开都从顶部开始：上次滚到一半关掉，再打开不该停在中间
+        panel.scrollTo(0, 0);
         scrim.setVisibility(View.VISIBLE);
         scrim.setAlpha(0f);
         scrim.animate().alpha(1f).setDuration(120).start();
@@ -140,7 +151,7 @@ final class ReaderMorePanel {
                 if (item.action != null) item.action.run();
             }
         });
-        panel.addView(row);
+        content.addView(row);
     }
 
     /** 让调用方少写点样板：直接收 (icon, label, hint, action)。 */

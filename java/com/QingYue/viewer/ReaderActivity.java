@@ -55,11 +55,14 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private ImageButton btnNight;
     /** ⋯ 浮层（v2.6）：遮罩 + 面板；面板的行由 ReaderMorePanel 负责摆。 */
     private View moreScrim;
-    private LinearLayout morePanel;
+    /** 外层滚动容器（v2.9.5 起）：PDF 有 8 项，矮屏上放不下时必须能滚。 */
+    private ScrollView morePanel;
+    private LinearLayout morePanelContent;
     /** XML 里的原始留白 + 当前系统栏高度：每次都从这个基数重算，不累加。 */
     private int baseBarTop = -1;
     private int baseQuickBottom = -1;
     private int basePanelTop = -1;
+    private int basePanelBottom = -1;
     private int appliedTop = -1;
     private int appliedBottom = -1;
     private ReaderMorePanel morePanelUi;
@@ -115,8 +118,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         quickLabel = (TextView) findViewById(R.id.quickLabel);
         quickSeek = (SeekBar) findViewById(R.id.quickSeek);
         moreScrim = findViewById(R.id.moreScrim);
-        morePanel = (LinearLayout) findViewById(R.id.morePanel);
-        morePanelUi = new ReaderMorePanel(this, morePanel, moreScrim);
+        morePanel = (ScrollView) findViewById(R.id.morePanel);
+        morePanelContent = (LinearLayout) findViewById(R.id.morePanelContent);
+        morePanelUi = new ReaderMorePanel(this, morePanel, morePanelContent, moreScrim);
         txtView.setTxtListener(new TxtView.TxtListener() {
             @Override
             public void onLoaded(int lineCount) {
@@ -243,7 +247,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             baseQuickBottom = ((ViewGroup.MarginLayoutParams) quickBar.getLayoutParams()).bottomMargin;
         }
         if (morePanel != null) {
-            basePanelTop = ((ViewGroup.MarginLayoutParams) morePanel.getLayoutParams()).topMargin;
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) morePanel.getLayoutParams();
+            basePanelTop = lp.topMargin;
+            basePanelBottom = lp.bottomMargin;
         }
         SystemBars.listen(this, new SystemBars.Listener() {
             @Override
@@ -937,6 +943,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         if (morePanel != null && basePanelTop >= 0) {
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) morePanel.getLayoutParams();
             lp.topMargin = basePanelTop + top;
+            // 面板现在是可滚动的，可能一直伸到屏幕底：底部也要避开手势条，
+            // 否则最后一项仍然压在导航栏上，只是从「被裁掉」变成「点不到」
+            if (basePanelBottom >= 0) lp.bottomMargin = basePanelBottom + bottom;
             morePanel.setLayoutParams(lp);
         }
         // 正文顶部留白 = 顶栏高 + 32dp 间隙 + 状态栏。顶栏还没测量出来时按 46dp 算。

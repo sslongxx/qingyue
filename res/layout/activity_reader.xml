@@ -161,18 +161,31 @@
         android:background="#55000000"
         android:visibility="gone" />
 
-    <LinearLayout
+    <!--
+        面板放进 ScrollView：PDF 有 8 项、每项两行文字，在 600dp 高的机器上
+        （1080p 平板、横屏手机）加起来超过一屏，wrap_content 会被 FrameLayout 直接裁掉，
+        最后一项「关闭文档」只剩半个字。可滚动之后，放不下的部分滑一下就能看到。
+    -->
+    <ScrollView
         android:id="@+id/morePanel"
         android:layout_width="240dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:layout_marginTop="82dp"
         android:layout_marginEnd="16dp"
+        android:layout_marginBottom="16dp"
         android:background="@drawable/reader_panel_bg"
-        android:orientation="vertical"
         android:paddingTop="8dp"
         android:paddingBottom="8dp"
-        android:visibility="gone" />
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/morePanelContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
 
     <!-- 页面总览（v2.4）：放在最后，盖住包括顶栏在内的所有内容 -->
     <com.QingYue.viewer.PageOverviewView
