@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""把 docs/ 下的 Markdown 说明文档排成 A4 PDF（供应用商店提交 / 打印）。
+"""把 docs/ 下的 Markdown 说明文档排成 A4 PDF（供应用商店提交 / 打印），
+并同步生成 res/raw 下的纯文本（应用内"查看全文"读的就是它）。
 
 用法：
     python3 tools/make_docs_pdf.py                    # 转 docs/privacy-policy.md 与 docs/user-agreement.md
@@ -10,9 +11,12 @@
 为什么单独写这个脚本而不是手工点导出：
 1. 条款改动频繁（尤其隐私政策），每次手排容易漏页、漏表格；
 2. 商店审核看的是「同一份内容」——md 与 pdf 必须逐字一致，脚本能保证这一点；
-3. PDF 里带页码与页眉，打印出来递给别人时不会散页。
+3. PDF 里带页码与页眉，打印出来递给别人时不会散页；
+4. 应用内展示的条款（res/raw/*.txt）也由这里生成 —— 一份内容三个出口，
+   不会出现"应用里还是旧版政策"这种最难解释的问题。
 """
 import os
+import re
 import sys
 
 import markdown
@@ -177,6 +181,104 @@ def convert(md_path):
     return out
 
 
+# Markdown → 应用内展示用的纯文本。
+# TextView 不渲染 Markdown，表格硬塞进去会变成一堆竖线，所以把表格压成
+# "字段／字段" 一行 + 每条一行；标题用符号区分层级。
+def md2txt(md):
+    out = []
+    lines = md.split("\n")
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+
+        if ln.strip().startswith("|"):
+            block = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                block.append(lines[i].strip())
+                i += 1
+            rows = [r for r in block if not re.match(r"^\|[\s:|-]+\|$", r)]
+            cells = [[c.strip() for c in r.strip("|").split("|")] for r in rows]
+            if cells:
+                out.append("【" + "／".join(cells[0]) + "】")
+                for row in cells[1:]:
+                    out.append("  · " + "｜".join(row))
+                out.append("")
+            continue
+
+        m = re.match(r"^(#{1,6})\s+(.*)$", ln)
+        if m:
+            lvl, text = len(m.group(1)), _clean(m.group(2))
+            if lvl == 1:
+                out.extend(["", "════════ " + text + " ════════", ""])
+            elif lvl == 2:
+                out.extend(["", "■ " + text, ""])
+            else:
+                out.append("▸ " + text)
+            i += 1
+            continue
+
+        if re.match(r"^-{3,}$", ln.strip()):
+            out.append("─" * 34)
+            i += 1
+            continue
+
+        if ln.strip().startswith(">"):
+            text = _clean(ln.strip().lstrip(">").strip())
+            if text:
+                out.append("    " + text)
+            i += 1
+            continue
+
+        m = re.match(r"^(\s*)[-*]\s+(.*)$", ln)
+        if m:
+            out.append(m.group(1) + "· " + _clean(m.group(2)))
+            i += 1
+            continue
+
+        out.append(_clean(ln))
+        i += 1
+
+    res, blank = [], False
+    for ln in out:
+        if not ln.strip():
+            if blank:
+                continue
+            blank = True
+            res.append("")
+        else:
+            blank = False
+            res.append(ln)
+    return "\n".join(res).strip() + "\n"
+
+
+def _clean(s):
+    s = s.replace("<br>", "\n")
+    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1（\2）", s)
+    s = s.replace("**", "").replace("`", "")
+    s = re.sub(r"<[^>]+>", "", s)
+    return s.rstrip()
+
+
+# docs 里的文件名 → res/raw 里的资源名
+RAW_MAP = {
+    "privacy-policy.md": "privacy_policy.txt",
+    "user-agreement.md": "user_agreement.txt",
+}
+
+
+def write_raw(md_path):
+    name = os.path.basename(md_path)
+    target = RAW_MAP.get(name)
+    if not target:
+        return None
+    txt = md2txt(open(md_path, encoding="utf-8").read())
+    dst_dir = os.path.join(ROOT, "res", "raw")
+    os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, target)
+    open(dst, "w", encoding="utf-8").write(txt)
+    return dst
+
+
 def main():
     args = sys.argv[1:]
     targets = [os.path.abspath(a) for a in args] if args else DEFAULT_DOCS
@@ -187,6 +289,10 @@ def main():
         pdf = convert(md)
         print("%-38s -> %-40s %8.1f KB" % (
             os.path.basename(md), os.path.basename(pdf), os.path.getsize(pdf) / 1024.0))
+        raw = write_raw(md)
+        if raw:
+            print("%-38s -> %-40s %8.1f KB" % (
+                "", os.path.relpath(raw, ROOT), os.path.getsize(raw) / 1024.0))
 
 
 if __name__ == "__main__":
