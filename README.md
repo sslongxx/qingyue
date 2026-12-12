@@ -6,11 +6,11 @@
 
 | | |
 |---|---|
-| 最新版本 | v2.9.5 |
+| 最新版本 | v2.9.6 |
 | 下载 | [Releases 页面](https://github.com/sslongxx/qingyue/releases/latest) |
 | 系统要求 | Android 7.0 及以上（minSdk 24，targetSdk 36） |
 | 包名 | `com.QingYue.viewer` |
-| 安装包 | 307 KB（314 722 字节） |
+| 安装包 | 332 KB（339 506 字节） |
 | 许可证 | [MIT](LICENSE) |
 | 隐私政策 | [隐私政策](docs/privacy-policy.md) · [用户协议](docs/user-agreement.md) |
 
