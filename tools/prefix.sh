@@ -39,6 +39,6 @@ if [ -d "$PREFIX/lib" ]; then
   export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 fi
 
-ANDROID_JAR="${ANDROID_JAR:-$HOME/android-sdk/platforms/android-34/android.jar}"
+ANDROID_JAR="${ANDROID_JAR:-$HOME/android-sdk/platforms/android-36/android.jar}"
 JAR28="${JAR28:-$HOME/android-sdk/platforms/android-28/android.jar}"
 export ANDROID_JAR JAR28
