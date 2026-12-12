@@ -98,4 +98,13 @@ public final class Prefs {
         if (key == null || key.isEmpty()) return;
         sp.edit().putString("bm:" + Keys.digest(key), encoded).apply();
     }
+
+    /** 是否已确认隐私政策（首次启动弹窗点过"同意并继续"）。 */
+    public boolean privacyAccepted() {
+        return sp.getBoolean("privacyAccepted", false);
+    }
+
+    public void setPrivacyAccepted(boolean accepted) {
+        sp.edit().putBoolean("privacyAccepted", accepted).apply();
+    }
 }

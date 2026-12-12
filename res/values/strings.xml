@@ -83,4 +83,35 @@
     <string name="bookmark_delete_title">删除这个书签？</string>
     <string name="bookmark_delete_msg">「%1$s」</string>
     <string name="delete">删除</string>
+
+    <!-- 隐私政策确认（v2.9.6） -->
+    <string name="privacy_title">隐私政策与用户协议</string>
+    <string name="privacy_summary">轻阅查看器是一款完全离线的本地文档查看工具。
+
+· 未申请网络权限，开发者无法收集或上传您的任何数据
+· 仅在本地读取您主动打开的文档
+· 仅在本地保存阅读偏好、阅读进度、书签与临时缓存
+· 无账号、无广告、无统计、无第三方 SDK
+
+您可随时在系统设置中清除应用数据，或卸载本应用。
+
+点击“同意并继续”表示您已阅读并同意《隐私政策》与《用户协议》。</string>
+    <string name="privacy_agree">同意并继续</string>
+    <string name="privacy_disagree">不同意</string>
+    <string name="privacy_read_full">查看全文</string>
+    <string name="privacy_policy">隐私政策</string>
+    <string name="user_agreement">用户协议</string>
+    <string name="privacy_load_failed">条款文本读取失败。完整内容见开源仓库 docs 目录。</string>
+
+    <!-- 所有文件访问权限的说明（v2.9.6） -->
+    <string name="perm_title">需要文件访问权限</string>
+    <string name="perm_reason">轻阅需要「所有文件访问权限」才能列出设备中的文档（Android 11 起系统对此有限制）。
+
+· 会读取：您所浏览目录中的文件名、大小、修改时间
+· 会读取：您主动打开的那份文档的内容
+· 不会读取：您未打开的任何文件内容
+· 不会上传：本应用没有网络权限
+
+您也可以不授权，改用其他应用的“分享/打开方式”打开单个文档。</string>
+    <string name="perm_go">去授权</string>
 </resources>

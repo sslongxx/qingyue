@@ -883,6 +883,13 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
         }
+        rows.add(ReaderMorePanel.row(R.drawable.ic_legal, getString(R.string.privacy_policy),
+                "隐私政策与用户协议全文", new Runnable() {
+                    @Override
+                    public void run() {
+                        PrivacyGate.showChooser(ReaderActivity.this);
+                    }
+                }));
         rows.add(new ReaderMorePanel.Row(R.drawable.ic_close, getString(R.string.close_doc),
                 "回到文件列表", true, false, new Runnable() {
             @Override

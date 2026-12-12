@@ -91,6 +91,10 @@ public class MainActivity extends Activity {
         });
         SystemBars.lightIcons(this, !prefs.dark());
 
+        // 首次启动先确认隐私政策（v2.9.6）：政策里写的是"点击同意"，实现必须真的是点击，
+        // 不能靠"安装即同意"。不同意就退出，见 PrivacyGate 的注释。
+        PrivacyGate.askIfNeeded(this, prefs);
+
         adapter = new Adapter();
         listView.setAdapter(adapter);
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -187,20 +191,37 @@ public class MainActivity extends Activity {
 
     private void requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // "所有文件访问权限"是敏感权限，直接把人甩到系统设置页会让人怀疑；
+            // 先说明"为什么需要、会读到什么、不会读到什么"，再跳转。
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.perm_title)
+                    .setMessage(R.string.perm_reason)
+                    .setPositiveButton(R.string.perm_go, new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface d, int w) {
+                            openAllFilesSettings();
+                        }
+                    })
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
+            return;
+        }
+        requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
+                REQ_STORAGE_LEGACY);
+    }
+
+    /** 跳系统的"所有文件访问权限"页面；个别 ROM 没有应用专属页时退回总列表。 */
+    private void openAllFilesSettings() {
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+            i.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
             try {
-                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
-                i.setData(Uri.parse("package:" + getPackageName()));
-                startActivity(i);
-            } catch (Exception e) {
-                try {
-                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-                } catch (Exception e2) {
-                    Toast.makeText(this, R.string.forbidden, Toast.LENGTH_LONG).show();
-                }
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } catch (Exception e2) {
+                Toast.makeText(this, R.string.forbidden, Toast.LENGTH_LONG).show();
             }
-        } else {
-            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
-                    REQ_STORAGE_LEGACY);
         }
     }
 
