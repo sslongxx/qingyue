@@ -233,7 +233,7 @@
 
 | 渠道 | 地址 |
 |---|---|
-| 电子邮箱 | `［请填写您的联系邮箱］` |
+| 电子邮箱 | `chaojihhhza666@163.com` |
 | 开源仓库 | https://github.com/sslongxx/qingyue |
 | 问题反馈 | https://github.com/sslongxx/qingyue/issues |
 | 许可证全文 | https://github.com/sslongxx/qingyue/blob/main/LICENSE |

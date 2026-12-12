@@ -28,7 +28,7 @@
 | 应用包名 | `com.QingYue.viewer` |
 | 开发者 | sslongxx（个人开发者） |
 | 开源地址 | https://github.com/sslongxx/qingyue |
-| 联系邮箱 | `［请填写您的联系邮箱］` |
+| 联系邮箱 | `chaojihhhza666@163.com` |
 | 问题反馈 | https://github.com/sslongxx/qingyue/issues |
 
 依据《中华人民共和国个人信息保护法》的规定，开发者是本应用个人信息处理活动的**个人信息处理者**。本政策中的"我们"均指该开发者。
@@ -317,7 +317,7 @@
 
 | 渠道 | 地址 |
 |---|---|
-| 电子邮箱 | `［请填写您的联系邮箱］` |
+| 电子邮箱 | `chaojihhhza666@163.com` |
 | 开源仓库 Issues | https://github.com/sslongxx/qingyue/issues |
 
 我们将在收到您的请求并验证身份后 **15 个工作日**内予以答复。如您对答复不满意，或认为我们的处理行为损害了您的合法权益，您可向有关主管部门投诉，或向有管辖权的人民法院提起诉讼。
