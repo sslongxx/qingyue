@@ -12,6 +12,7 @@
 | 包名 | `com.QingYue.viewer` |
 | 安装包 | 307 KB（314 722 字节） |
 | 许可证 | [MIT](LICENSE) |
+| 隐私政策 | [隐私政策](docs/privacy-policy.md) · [用户协议](docs/user-agreement.md) |
 
 ---
 
@@ -218,6 +219,16 @@ qingyue/
 问题和建议走 [Issues](https://github.com/sslongxx/qingyue/issues)。
 报"某份文档打不开/显示错乱"时，附上系统版本、应用版本，能提供样本文件最好
 （不方便公开的话描述一下文件来源和大小也行）。
+
+## 隐私与协议
+
+- [隐私政策](docs/privacy-policy.md) —— 本应用**未申请 `INTERNET` 权限**，不具备联网能力，
+  不收集、不上传任何个人信息。政策里逐项列出了本地会存什么、存在哪、怎么删。
+- [用户协议](docs/user-agreement.md) —— 使用许可、免责与责任限制。源代码依 MIT 授权，
+  就代码本身的使用与分发，以 [MIT](LICENSE) 为准。
+
+两份文档也有排版好的 PDF 版本，便于在应用商店提交时使用：
+[隐私政策 PDF](docs/privacy-policy.pdf) · [用户协议 PDF](docs/user-agreement.pdf)。
 
 ## 许可证
 
