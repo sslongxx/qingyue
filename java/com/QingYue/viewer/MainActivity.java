@@ -69,6 +69,24 @@ public class MainActivity extends Activity {
         btnGrant = (Button) findViewById(R.id.btnGrant);
         cardBgColor = ThemeColors.resolve(this, R.attr.cardBg, 0xFFFFFFFF);
 
+        // Android 15+ 且 targetSdk>=35 时窗口是 edge-to-edge 的：标题区要给状态栏让位，
+        // 列表底部要给手势条让位，否则第一行文字贴着时间、最后一行点不到。
+        final View header = findViewById(R.id.header);
+        final int baseHeaderTop = header == null ? 0 : header.getPaddingTop();
+        final int baseListBottom = listView.getPaddingBottom();
+        SystemBars.listen(this, new SystemBars.Listener() {
+            @Override
+            public void onBars(int top, int bottom) {
+                if (header != null) {
+                    header.setPadding(header.getPaddingLeft(), baseHeaderTop + top,
+                            header.getPaddingRight(), header.getPaddingBottom());
+                }
+                listView.setPadding(listView.getPaddingLeft(), listView.getPaddingTop(),
+                        listView.getPaddingRight(), baseListBottom + bottom);
+            }
+        });
+        SystemBars.lightIcons(this, !prefs.dark());
+
         adapter = new Adapter();
         listView.setAdapter(adapter);
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {

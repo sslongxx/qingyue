@@ -125,6 +125,20 @@ public class PageOverviewView extends View {
         return getResources().getDisplayMetrics().density;
     }
 
+    /** 状态栏高度：Android 15+ 强制 edge-to-edge 时标题栏要往下让这么多。 */
+    private int topInset;
+
+    /**
+     * 设置顶部系统栏高度。总览是整屏铺满的，标题栏和关闭按钮都画在自己的坐标系里，
+     * edge-to-edge 之后不加这一截就会压在状态栏下面（按钮点不到）。
+     */
+    public void setTopInset(int px) {
+        if (px == topInset) return;
+        topInset = px;
+        geometry = null;      // 标题栏变了，网格要重新算
+        invalidate();
+    }
+
     private PageOverviewGeometry geometry() {
         int w = getWidth();
         int h = getHeight();
@@ -132,7 +146,7 @@ public class PageOverviewView extends View {
         if (geometry == null || geometry.width != w || geometry.height != h) {
             float d = density();
             geometry = new PageOverviewGeometry(w, h,
-                    56 * d,   // 标题栏
+                    56 * d + topInset,   // 标题栏（+ 状态栏）
                     16 * d,   // 左右留白
                     12 * d,   // 网格上留白
                     24 * d,   // 网格下留白

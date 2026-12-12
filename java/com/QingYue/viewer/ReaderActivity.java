@@ -56,6 +56,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     /** ⋯ 浮层（v2.6）：遮罩 + 面板；面板的行由 ReaderMorePanel 负责摆。 */
     private View moreScrim;
     private LinearLayout morePanel;
+    /** XML 里的原始留白 + 当前系统栏高度：每次都从这个基数重算，不累加。 */
+    private int baseBarTop = -1;
+    private int baseQuickBottom = -1;
+    private int basePanelTop = -1;
+    private int appliedTop = -1;
+    private int appliedBottom = -1;
     private ReaderMorePanel morePanelUi;
     /** 页面总览（v2.4）：盖在最上面的缩略图网格。 */
     private PageOverviewView overview;
@@ -230,19 +236,22 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         applyNightIcon();
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         if (am != null) pageView.setMemoryClass(am.getMemoryClass());
-        topBar.post(new Runnable() {
+        // 记住 XML 里的原始留白，之后在它上面叠加系统栏高度：
+        // Android 15+ 且 targetSdk>=35 时窗口是 edge-to-edge 的，系统不会替我们躲开状态栏。
+        baseBarTop = ((ViewGroup.MarginLayoutParams) topBar.getLayoutParams()).topMargin;
+        if (quickBar != null) {
+            baseQuickBottom = ((ViewGroup.MarginLayoutParams) quickBar.getLayoutParams()).bottomMargin;
+        }
+        if (morePanel != null) {
+            basePanelTop = ((ViewGroup.MarginLayoutParams) morePanel.getLayoutParams()).topMargin;
+        }
+        SystemBars.listen(this, new SystemBars.Listener() {
             @Override
-            public void run() {
-                // 顶栏现在是悬浮胶囊（上边距 26dp + 高 46dp），留白按它算
-                float d = getResources().getDisplayMetrics().density;
-                int barInset = topBar.getHeight() + (int) (32 * d);
-                pageView.setTopInset(barInset);
-                // 右侧快速滚动条同样从胶囊下沿开始，顶端滑块才抓得到
-                pageView.setFastBarInset(barInset);
-                docxView.setFastBarInset(barInset);
-                txtView.setFastBarInset(barInset);
+            public void onBars(int top, int bottom) {
+                applyBars(top, bottom);
             }
         });
+        SystemBars.lightIcons(this, !night);
         applyKeepScreenOn();
         docxView.setParaTapListener(new DocxView.ParaTapListener() {
             @Override
@@ -902,6 +911,46 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }
     }
 
+    /**
+     * 把系统栏高度补到悬浮控件上。
+     *
+     * <p>只改「贴着屏幕边缘」的几处：顶栏胶囊、底部调节条、⋯ 面板、正文顶部留白、总览标题栏。
+     * 每次都用「XML 原始值 + 系统栏高度」重算，而不是在当前值上累加 ——
+     * insets 在转屏、手势切换时会反复回调，累加会越滑越往下。</p>
+     */
+    private void applyBars(int top, int bottom) {
+        if (top == appliedTop && bottom == appliedBottom) return;
+        appliedTop = top;
+        appliedBottom = bottom;
+        float d = getResources().getDisplayMetrics().density;
+
+        if (topBar != null && baseBarTop >= 0) {
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) topBar.getLayoutParams();
+            lp.topMargin = baseBarTop + top;
+            topBar.setLayoutParams(lp);
+        }
+        if (quickBar != null && baseQuickBottom >= 0) {
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) quickBar.getLayoutParams();
+            lp.bottomMargin = baseQuickBottom + bottom;
+            quickBar.setLayoutParams(lp);
+        }
+        if (morePanel != null && basePanelTop >= 0) {
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) morePanel.getLayoutParams();
+            lp.topMargin = basePanelTop + top;
+            morePanel.setLayoutParams(lp);
+        }
+        // 正文顶部留白 = 顶栏高 + 32dp 间隙 + 状态栏。顶栏还没测量出来时按 46dp 算。
+        int barH = topBar != null && topBar.getHeight() > 0
+                ? topBar.getHeight() : (int) (46 * d);
+        int barInset = barH + (int) (32 * d) + top;
+        pageView.setTopInset(barInset);
+        // 右侧快速滚动条同样从胶囊下沿开始，顶端滑块才抓得到
+        pageView.setFastBarInset(barInset);
+        docxView.setFastBarInset(barInset);
+        txtView.setFastBarInset(barInset);
+        overview.setTopInset(top);
+    }
+
     /** 夜间按钮显示"当前状态"：日间太阳、智能反色月亮、暗色半明。 */
     private void applyNightIcon() {
         if (btnNight == null) return;
@@ -918,6 +967,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             icon = R.drawable.ic_sun;
         }
         btnNight.setImageResource(icon);
+        // edge-to-edge 下状态栏是透明的，图标深浅要跟着页面底色走
+        SystemBars.lightIcons(this, !night);
     }
 
     private void applyKeepScreenOn() {
