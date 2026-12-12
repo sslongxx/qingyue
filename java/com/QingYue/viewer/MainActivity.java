@@ -73,7 +73,9 @@ public class MainActivity extends Activity {
         // 列表底部要给手势条让位，否则第一行文字贴着时间、最后一行点不到。
         final View header = findViewById(R.id.header);
         final int baseHeaderTop = header == null ? 0 : header.getPaddingTop();
-        final int baseListBottom = listView.getPaddingBottom();
+        // 贴着屏幕底的不是列表，是列表下面那行「共 N 个文档」。给列表加底部留白
+        // 会在列表和这行之间多出一块空白，反而更怪；让这行自己避让手势条才对。
+        final int baseCountBottom = countView == null ? 0 : countView.getPaddingBottom();
         SystemBars.listen(this, new SystemBars.Listener() {
             @Override
             public void onBars(int top, int bottom) {
@@ -81,8 +83,10 @@ public class MainActivity extends Activity {
                     header.setPadding(header.getPaddingLeft(), baseHeaderTop + top,
                             header.getPaddingRight(), header.getPaddingBottom());
                 }
-                listView.setPadding(listView.getPaddingLeft(), listView.getPaddingTop(),
-                        listView.getPaddingRight(), baseListBottom + bottom);
+                if (countView != null) {
+                    countView.setPadding(countView.getPaddingLeft(), countView.getPaddingTop(),
+                            countView.getPaddingRight(), baseCountBottom + bottom);
+                }
             }
         });
         SystemBars.lightIcons(this, !prefs.dark());
