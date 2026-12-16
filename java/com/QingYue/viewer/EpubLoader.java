@@ -52,7 +52,12 @@ public final class EpubLoader {
         public String title = "";
         public int chapterCount;
         public int charCount;
+        /** 正文超过总字符上限、已被截断（调用方据此提示用户）。 */
+        public boolean truncated;
     }
+
+    /** 生成缓存 txt 的总字符上限：约 32 MB UTF-8，正常书籍远远够用，畸形书不会写满磁盘。 */
+    private static final int MAX_TOTAL_CHARS = 16_000_000;
 
     private EpubLoader() {
     }
@@ -307,6 +312,26 @@ public final class EpubLoader {
                 if (body == null) continue;
                 String text = htmlToText(body).trim();
                 if (text.isEmpty()) continue;
+                // 总字符上限：超过就截断并标记，避免畸形/超长书把缓存写满、把界面卡死
+                int sep = written > 0 ? 2 : 0;
+                if (pos + sep + text.length() > MAX_TOTAL_CHARS) {
+                    if (pos + sep < MAX_TOTAL_CHARS) {
+                        if (sep > 0) {
+                            w.write("\n\n");
+                            pos += 2;
+                        }
+                        int room = MAX_TOTAL_CHARS - pos;
+                        if (room > 0) {
+                            // 偏移必须记在分隔空行之后，否则目录跳转会落在章节标题的上一行
+                            start[i] = pos;
+                            w.write(text, 0, room);
+                            pos += room;
+                            written++;
+                        }
+                    }
+                    r.truncated = true;
+                    break;
+                }
                 if (written > 0) {
                     w.write("\n\n");
                     pos += 2;

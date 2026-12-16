@@ -28,6 +28,12 @@ public final class ZipPaths {
     private ZipPaths() {
     }
 
+    /** 单个正文类条目（XML / XHTML 等）的解压上限：64 MB。 */
+    public static final int MAX_TEXT_BYTES = 64 * 1024 * 1024;
+
+    /** 单张图片条目的解压上限：16 MB。超过按坏图跳过，不让一个 zip bomb 把内存撑爆。 */
+    public static final int MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+
     /**
      * 找条目；找不到返回 null。
      *
@@ -66,18 +72,35 @@ public final class ZipPaths {
         return zip.getEntry("/" + path);
     }
 
-    /** 读取整个条目；找不到或读失败返回 null。 */
+    /** 读取整个条目（正文默认上限）；找不到、读失败或超过上限返回 null。 */
     public static byte[] readBytes(ZipFile zip, String path) {
+        return readBytes(zip, path, MAX_TEXT_BYTES);
+    }
+
+    /**
+     * 读取整个条目，最多接受 {@code maxBytes} 字节。
+     *
+     * <p>zip 的条目声明大小可以是假的（或者干脆是 -1），所以先看 {@code getSize()} 提前拒绝，
+     * 读取过程中再按实际解压出的字节数兜底；超过上限直接返回 null，让调用方按
+     * 「空章节 / 坏图」降级，而不是继续分配直到 OOM（P1，v2.9.8）。</p>
+     */
+    public static byte[] readBytes(ZipFile zip, String path, int maxBytes) {
         ZipEntry e = find(zip, path);
         if (e == null) return null;
-        try (InputStream in = zip.getInputStream(e)) {
+        try {
             long size = e.getSize();
-            ByteArrayOutputStream bos = new ByteArrayOutputStream(
-                    (int) Math.max(1024, size > 0 ? Math.min(size, 1 << 22) : 8192));
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
-            return bos.toByteArray();
+            if (maxBytes > 0 && size > maxBytes) return null;
+            try (InputStream in = zip.getInputStream(e)) {
+                ByteArrayOutputStream bos = new ByteArrayOutputStream(
+                        (int) Math.max(1024, size > 0 ? Math.min(size, 1 << 22) : 8192));
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    if (maxBytes > 0 && (long) bos.size() + n > maxBytes) return null;
+                    bos.write(buf, 0, n);
+                }
+                return bos.toByteArray();
+            }
         } catch (Exception e2) {
             return null;
         }

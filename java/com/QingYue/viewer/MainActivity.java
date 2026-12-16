@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
     private Adapter adapter;
     private File current;
     private boolean autoAsked;
+    /** 目录列举请求序号：只让最后一次请求的结果上屏。 */
+    private int loadSeq;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -308,37 +310,83 @@ public class MainActivity extends Activity {
         load(current);
     }
 
-    private void load(File dir) {
+    /** 后台列举目录的结果：条目列表 + 目录是否可读。 */
+    private static final class DirList {
+        final List<DocItem> items;
+        final boolean readable;
+
+        DirList(List<DocItem> items, boolean readable) {
+            this.items = items;
+            this.readable = readable;
+        }
+    }
+
+    private void load(final File dirIn) {
         // 兜底：隐私政策没确认过就不读存储（正常路径在 onResume / refresh 已经拦过）
         if (!prefs.privacyAccepted()) return;
-        if (dir == null) dir = FileScanner.root();
+        final File dir = dirIn == null ? FileScanner.root() : dirIn;
         current = dir;
-
-        List<DocItem> found = FileScanner.list(dir);
-        boolean readable = dir.listFiles() != null;
-
-        items.clear();
-        items.addAll(found);
-        adapter.notifyDataSetChanged();
-
-        if (!readable) {
-            emptyView.setText(R.string.no_permission_dir);
-            emptyGroup.setVisibility(View.VISIBLE);
-        } else if (found.isEmpty()) {
-            emptyView.setText(R.string.empty_dir);
-            emptyGroup.setVisibility(View.VISIBLE);
-        } else {
-            emptyGroup.setVisibility(View.GONE);
-        }
+        // 每次请求一个序号：onResume 和连续点目录可能同时有多个列举在跑，
+        // 回调时只有最后一次请求的结果能上屏（v2.9.9）。
+        final int seq = ++loadSeq;
 
         pathView.setText(dir.getAbsolutePath());
         String dirName = dir.getName();
         titleView.setText(dirName == null || dirName.length() == 0
                 ? getString(R.string.app_name) : dirName);
-        countView.setText(getString(R.string.file_count, FileScanner.countDocs(found)));
         boolean atRoot = dir.getAbsolutePath().equals(FileScanner.root().getAbsolutePath());
         btnUp.setEnabled(!atRoot);
         btnUp.setAlpha(atRoot ? 0.35f : 1f);
+
+        // 目录列举（listFiles + 每项 isDirectory）挪到后台线程，避免大目录卡 UI
+        BackgroundLoad.load("dir-list", new BackgroundLoad.Job<DirList>() {
+            @Override
+            public DirList run() {
+                List<DocItem> found = FileScanner.list(dir);
+                boolean readable = dir.listFiles() != null;
+                return new DirList(found, readable);
+            }
+        }, new BackgroundLoad.Done<DirList>() {
+            @Override
+            public void run(DirList res) {
+                if (seq != loadSeq || !prefs.privacyAccepted()) return;
+                applyDirList(res);
+            }
+        }, new BackgroundLoad.Done<Exception>() {
+            @Override
+            public void run(Exception e) {
+                if (seq != loadSeq || !prefs.privacyAccepted()) return;
+                applyDirList(new DirList(new ArrayList<DocItem>(), false));
+            }
+        }, new BackgroundLoad.Poster() {
+            @Override
+            public void post(Runnable r) {
+                runOnUiThread(r);
+            }
+        }, new BackgroundLoad.Alive() {
+            @Override
+            public boolean get() {
+                return !isFinishing() && !isDestroyed();
+            }
+        });
+    }
+
+    /** 把后台列举结果刷到列表和空状态（已在主线程、且请求序号有效）。 */
+    private void applyDirList(DirList res) {
+        items.clear();
+        items.addAll(res.items);
+        adapter.notifyDataSetChanged();
+
+        if (!res.readable) {
+            emptyView.setText(R.string.no_permission_dir);
+            emptyGroup.setVisibility(View.VISIBLE);
+        } else if (res.items.isEmpty()) {
+            emptyView.setText(R.string.empty_dir);
+            emptyGroup.setVisibility(View.VISIBLE);
+        } else {
+            emptyGroup.setVisibility(View.GONE);
+        }
+        countView.setText(getString(R.string.file_count, FileScanner.countDocs(res.items)));
     }
 
     // ---------- 列表适配器 ----------

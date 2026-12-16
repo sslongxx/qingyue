@@ -38,6 +38,7 @@
     <string name="epub_parsing">正在解析 EPUB…</string>
     <string name="epub_no_toc">这个 EPUB 没有目录</string>
     <string name="epub_failed">无法打开这个 EPUB：\n%1$s</string>
+    <string name="epub_truncated">这本 EPUB 内容过长，已截断显示</string>
     <string name="unsupported_epub">暂不支持加密（DRM）的 EPUB</string>
     <string name="pptx_failed">无法打开这个 PPTX：\n%1$s</string>
     <string name="ppt_unsupported">旧版 .ppt 暂不支持\n请在电脑上另存为 .pptx 后再打开</string>

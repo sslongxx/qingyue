@@ -177,6 +177,11 @@ public class PdfPageView extends ZoomScrollView {
         return Math.max(0, currentPage);
     }
 
+    /** 文档是否已经解析完成、可以取页和加书签。 */
+    public boolean isReady() {
+        return ready;
+    }
+
     public int nightModeValue() {
         return nightMode;
     }
@@ -837,12 +842,19 @@ public class PdfPageView extends ZoomScrollView {
         contentZ1 = y - gap + botPad;
     }
 
-    /** 缩放刻度变了就丢弃旧位图：它们的分辨率已经不够了。 */
+    /**
+     * 缩放刻度变了：按新分辨率重渲染，但**不清空旧位图**。
+     *
+     * <p>以前这里调 {@code releaseAllBitmaps()}，跨越刻度阈值（滑块每格、捏合松手）时
+     * 屏幕上的页面会瞬间变成空白占位，重渲染完成前一直白屏，看起来就是「闪一下」，
+     * 夜间模式下尤其刺眼（v2.9.9）。现在旧位图先按新倍率拉伸/缩小顶着，
+     * 新分辨率的位图到了再无缝替换。</p>
+     */
     private void updateRenderStep() {
         int step = Math.max(1, Math.round(zoom / RENDER_STEP));
         if (step != renderStep) {
             renderStep = step;
-            releaseAllBitmaps();
+            invalidate();
         }
     }
 
@@ -898,7 +910,10 @@ public class PdfPageView extends ZoomScrollView {
             return;
         }
         Bitmap bmp = bitmaps != null ? bitmaps[index] : null;
-        if (bmp != null && bitmapStep[index] == renderStep && !bmp.isRecycled()) {
+        boolean stale = bmp != null && bitmapStep[index] != renderStep;
+        if (bmp != null && !bmp.isRecycled()) {
+            // 旧刻度的位图也先画出来顶着（缩放后临时糊一点），不要让页面变空白。
+            // 同时排一个新刻度的渲染任务，结果回来会替换掉它。
             srcRect.set(0, 0, bmp.getWidth(), bmp.getHeight());
             // 位图本身是方角，裁成圆角再画
             cardClip.reset();
@@ -911,6 +926,7 @@ public class PdfPageView extends ZoomScrollView {
                 canvas.drawRect(dstRect, dimPaint);
             }
             canvas.restore();
+            if (stale) requestRender(index);
         } else {
             canvas.drawRoundRect(dstRect, r, r, pageBgPaint);
             canvas.drawRoundRect(dstRect, r, r, borderPaint);
@@ -1088,8 +1104,8 @@ public class PdfPageView extends ZoomScrollView {
                             bitmapStep[index] = stepAtRequest;
                             cacheBytes += result.getByteCount();
                             if (old != null && old != result) {
+                                // 同样不 recycle：缩略图线程可能正在读旧图
                                 cacheBytes -= old.getByteCount();
-                                old.recycle();
                             }
                             trimCache(index);
                         } else if (result != null) {
@@ -1131,8 +1147,10 @@ public class PdfPageView extends ZoomScrollView {
                 }
             }
             if (victim < 0) return;
+            // 不调 recycle()：缩略图线程可能正拿着这个位图做缩放，提前回收会抛
+            // "trying to use a recycled bitmap"，随后被吞掉变成永久空白。
+            // 丢掉引用交给 GC 就够了（与 PageOverviewView.recycleThumbs 同理）。
             cacheBytes -= bitmaps[victim].getByteCount();
-            bitmaps[victim].recycle();
             bitmaps[victim] = null;
             bitmapStep[victim] = -1;
         }
@@ -1146,13 +1164,18 @@ public class PdfPageView extends ZoomScrollView {
         invalidate();
     }
 
+    /**
+     * 丢掉所有缓存的正文位图（夜间切换 / 转屏 / 换文档 / 关闭时调用）。
+     *
+     * <p>这里只置空引用、不调 {@code recycle()}：缩略图线程会直接读 {@code bitmaps[index]}
+     * 做缩放，UI 线程把它回收掉之后 {@code createScaledBitmap} 会抛异常，
+     * 被外层 catch 吞掉后返回 null，总览把这一格当作坏页永远留白（v2.9.9）。
+     * 缓存预算已经按引用丢弃，内存交给 GC 回收即可。</p>
+     */
     private void recycleBitmaps() {
         if (bitmaps != null) {
             for (int i = 0; i < bitmaps.length; i++) {
-                if (bitmaps[i] != null) {
-                    bitmaps[i].recycle();
-                    bitmaps[i] = null;
-                }
+                bitmaps[i] = null;
             }
         }
         cacheBytes = 0;

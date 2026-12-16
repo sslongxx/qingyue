@@ -308,7 +308,7 @@ public final class PptxLoader {
         if (embed == null) return;
         String target = rels.get(embed);
         if (target == null) return;
-        byte[] data = EpubLoader.readBytes(ctx.zip, target);
+        byte[] data = ZipPaths.readBytes(ctx.zip, target, ZipPaths.MAX_IMAGE_BYTES);
         if (data == null) return;
         long px = imagePixels(data);
         if (data.length > MAX_IMG_BYTES || px > MAX_IMG_PIXELS

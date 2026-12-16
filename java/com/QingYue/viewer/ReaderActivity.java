@@ -299,7 +299,18 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             }
         });
 
-        resolveAndOpen();
+        // 从微信/文件管理器「打开方式 / 分享」冷启动时直接进本页、不经过 MainActivity，
+        // 所以这里也要先确认隐私政策，同意之后才能去解析、复制外部文件（P1，v2.9.8）。
+        if (prefs.privacyAccepted()) {
+            resolveAndOpen();
+        } else {
+            PrivacyGate.askIfNeeded(this, prefs, new PrivacyGate.OnAgreed() {
+                @Override
+                public void onAgreed() {
+                    resolveAndOpen();
+                }
+            });
+        }
     }
 
     @Override
@@ -564,12 +575,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     /** 当前页有书签就删，没有就弹输入框起个名字。 */
     private void toggleBookmark() {
-        int page = pageView.currentPage();
-        if (page < 0) {
+        if (!pageView.isReady()) {
             // 静默返回会让人以为按钮坏了；这里明确说一句
             Toast.makeText(this, R.string.overview_unavailable, Toast.LENGTH_SHORT).show();
             return;
         }
+        int page = pageView.currentPage();
         List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
         if (Bookmarks.has(list, page)) {
             Bookmarks.remove(list, page);
@@ -756,6 +767,10 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 if (r.title != null && !r.title.isEmpty()) fileNameView.setText(r.title);
                 txtView.openFile(out);
                 pageInfoView.setText("0%");
+                if (r.truncated) {
+                    Toast.makeText(ReaderActivity.this, R.string.epub_truncated,
+                            Toast.LENGTH_LONG).show();
+                }
             }
         }, new BackgroundLoad.Done<Exception>() {
             @Override
@@ -825,8 +840,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
             final int curPage = pageView.currentPage();
-            // 文档还没就绪时 currentPage() 是 -1，直接拼「第 0 页」会是个明显的显示错误
-            final boolean pageReady = curPage >= 0;
+            // 文档还没就绪时 currentPage() 仍是 0（它一直非负，不能拿负数判断），
+            // 必须问 PdfPageView 自己的就绪状态，否则会误给「第 1 页」建书签。
+            final boolean pageReady = pageView.isReady();
             final boolean marked = pageReady && Bookmarks.has(Bookmarks.load(prefs, docKey), curPage);
             rows.add(ReaderMorePanel.row(R.drawable.ic_bookmark,
                     getString(marked ? R.string.bookmark_remove : R.string.bookmark_add),
@@ -1164,6 +1180,11 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     @Override
     public void onBackPressed() {
+        // 浮层面板盖在阅读页上时，返回键先关面板，不能直接把整个文档退了
+        if (morePanelUi != null && morePanelUi.isShowing()) {
+            hideMorePanel();
+            return;
+        }
         if (overview != null && overview.isOpen()) {
             closeOverview();
             return;

@@ -58,6 +58,9 @@ public final class ZipPathsProbe {
                 put(zos, "OEBPS/a+b.xhtml", "plus");
                 put(zos, "OEBPS/100%.xhtml", "percent");
                 put(zos, "META-INF/container.xml", "<container/>");
+                StringBuilder big = new StringBuilder();
+                for (int i = 0; i < 4096; i++) big.append('a');
+                put(zos, "OEBPS/big.txt", big.toString());
             }
 
             try (ZipFile zip = new ZipFile(tmp)) {
@@ -123,6 +126,14 @@ public final class ZipPathsProbe {
                 check("percentDecode 解 %25 成 %",
                         "%20".equals(ZipPaths.percentDecode("%2520")),
                         ZipPaths.percentDecode("%2520"));
+
+                // ---- 9. 单条目大小上限（P1，v2.9.8）：超限必须返回 null，不能整包读进内存
+                check("超限条目返回 null",
+                        ZipPaths.readBytes(zip, "OEBPS/big.txt", 1024) == null, null);
+                byte[] exact = ZipPaths.readBytes(zip, "OEBPS/big.txt", 4096);
+                check("恰好等于上限仍可读",
+                        exact != null && exact.length == 4096,
+                        exact == null ? "null" : String.valueOf(exact.length));
             }
         } finally {
             //noinspection ResultOfMethodCallIgnored

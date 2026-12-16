@@ -712,7 +712,7 @@ public final class DocxLoader {
 
     private static byte[] readEntry(ZipFile zip, String path) throws IOException {
         // 关系文件里的 Target 是 URL，图片名可能是 "image%201.png"
-        return ZipPaths.readBytes(zip, path);
+        return ZipPaths.readBytes(zip, path, ZipPaths.MAX_IMAGE_BYTES);
     }
 
     private static DocxModel.Table parseTable(Ctx ctx, XmlPullParser p) throws Exception {
