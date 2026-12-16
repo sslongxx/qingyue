@@ -1,5 +1,41 @@
 # 变更记录
 
+## v2.9.9p3 (versionCode 44) — 隐私时序、稳定性与缩放闪屏修复
+
+v2.9.8（versionCode 42）与 v2.9.9（versionCode 43）只构建了本地测试包、没有推送和发布；
+本版把两轮修复和后续的缩放闪屏修复合并发布，`versionCode` 顺延到 44。
+
+### 隐私与权限
+
+| 项 | 说明 |
+|---|---|
+| 同意前不申请权限 | `AlertDialog.show()` 不阻塞生命周期，旧实现在 `MainActivity.onCreate` 弹完隐私框后 `onResume` 照常执行，会在用户点「同意」前就 `requestPermissions` 并 `load()` 列目录，权限框叠在隐私框上。`PrivacyGate` 增加 `OnAgreed` 回调（仅本次弹窗点同意时触发），`onResume` 先检查 `privacyAccepted()`，主体抽成 `refresh()`；起始目录解析改为按需的 `initialDir()`；`load()` 加兜底守卫 |
+| 冷启动同样走确认 | 从微信 / 文件管理器「用轻阅打开」直接进入 `ReaderActivity`，原本不经过 `MainActivity`，会绕过 `PrivacyGate` 并先复制缓存文件。现在未同意时先弹隐私框，点同意后才解析文档、复制缓存；点不同意直接退出 |
+
+### 稳定性
+
+| 项 | 说明 |
+|---|---|
+| 书签 / 进度就绪判断 | `PdfPageView.currentPage()` 自 v1.8 起就返回 `Math.max(0, currentPage)`，原来的 `page < 0` 恒为假，文档没就绪时仍会按「第 1 页」建书签、⋯ 面板也误显示页数。新增 `isReady()`，书签与 ⋯ 面板改用它判断 |
+| 压缩包解压上限 | `ZipPaths.readBytes` 增加单条目字节上限（默认 64 MB，图片 16 MB）：先看条目声明大小，读取过程中再按实际字节复核，超限返回 `null` 按缺图 / 空章节降级；docx、pptx 的图片读取显式传图片上限。EPUB 生成的缓存文本封顶 1600 万字符，超限截断并在阅读页提示「这本 EPUB 内容过长，已截断显示」 |
+| 缩略图偶发空白 | 位图缓存淘汰、替换、换文档、切换夜间、转屏清理时不再调用 `recycle()`，只置空引用交给 GC。缩略图线程可能正拿着旧位图做缩放，提前回收会抛异常并被吞掉，总览把该页当成坏页永久留白 |
+| ⋯ 面板返回键 | `onBackPressed` 补上面板判断，面板打开时按返回键先关闭面板，不再直接退出阅读页 |
+| 目录列举移到后台 | `FileScanner.list` 与目录可读判断改由 `BackgroundLoad` 在后台执行，主线程只管刷列表；增加请求序号 `loadSeq`，连续切换目录或 `onResume` 并发列举时只让最后一次结果上屏，且页面销毁后丢弃回调 |
+
+### PDF 缩放
+
+- `updateRenderStep()` 跨档位时不再 `releaseAllBitmaps()` 清空所有页面位图：旧位图先按新倍率拉伸 / 缩小顶着，同时异步渲染新分辨率位图，完成后无缝替换。消除了滑块拖动、捏合松手时经过部分档位闪白的问题（夜间模式下尤其刺眼）
+
+### 验证
+
+- 全量编译通过；纯逻辑回归 9 组全过（`ZipPathsProbe` 增加超限与恰好等于上限的边界用例）；`api26_compat_check.sh` / `api28_compat_check.sh` 通过
+- 签名证书与 v2.9.7 一致（SHA-256 `85ba51e8…16ee89f4`），可直接覆盖安装
+- `aapt2 badging` 读回 `versionCode 44` / `2.9.9p3`；体积 339 512 字节
+
+### 留意
+
+- `res/values/strings.xml` 的 `unsupported_other` 文案仍是「当前支持 PDF、docx 与 txt」，未列出 pptx / epub，待下次改代码时一并更新
+
 ## v2.9.7 (versionCode 41) — 用户协议 v1.2：与 MIT 和隐私政策对齐
 
 第二轮合规审阅只针对用户协议。**最要紧的一条是第 3.2 与 MIT 直接冲突**：官方安装包也是 MIT 软件的副本，
