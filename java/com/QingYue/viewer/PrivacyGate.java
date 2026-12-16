@@ -33,8 +33,34 @@ final class PrivacyGate {
     private PrivacyGate() {
     }
 
-    /** 未确认过则弹出确认框。 */
+    /**
+     * 「同意并继续」被点击后的回调：宿主在这之后才能申请权限、读存储（v2.9.8）。
+     *
+     * <p>不同的入口各接各的：首页拿它来触发首屏刷新，阅读页（从「打开方式 / 分享」冷启动时
+     * 不经过首页）拿它来决定要不要继续解析文档。</p>
+     */
+    interface OnAgreed {
+        void onAgreed();
+    }
+
+    /** 未确认过则弹出确认框。确认过的老用户直接返回，不弹窗也不回调。 */
     static void askIfNeeded(final Activity host, final Prefs prefs) {
+        askIfNeeded(host, prefs, null);
+    }
+
+    /**
+     * 未确认过则弹出确认框，用户点「同意并继续」时回调 {@code onAgreed}。
+     *
+     * <p>为什么需要回调（v2.9.8）：{@code AlertDialog.show()} 不阻塞生命周期，弹窗之后
+     * 宿主的 {@code onResume()} 照样会执行。以前首启时它立刻去申请存储权限、列目录，
+     * 等于用户还没点同意就已经在读存储了（Android 7–10 上系统权限框还会叠在隐私框上）。
+     * 现在宿主在 {@code onResume()} 里先看 {@code prefs.privacyAccepted()}，只有这里
+     * 点了同意之后才继续；点「不同意」走 {@code host.finish()}，什么都不读。</p>
+     *
+     * <p>注意：已经同意过的老用户不触发回调——那条路径由宿主的 {@code onResume()} 正常处理，
+     * 两边都调会重复刷新一次。</p>
+     */
+    static void askIfNeeded(final Activity host, final Prefs prefs, final OnAgreed onAgreed) {
         if (prefs == null || prefs.privacyAccepted()) return;
         AlertDialog dlg = new AlertDialog.Builder(host)
                 .setTitle(R.string.privacy_title)
@@ -44,6 +70,7 @@ final class PrivacyGate {
                     @Override
                     public void onClick(DialogInterface d, int which) {
                         prefs.setPrivacyAccepted(true);
+                        if (onAgreed != null) onAgreed.onAgreed();
                     }
                 })
                 .setNegativeButton(R.string.privacy_disagree, new DialogInterface.OnClickListener() {

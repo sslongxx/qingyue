@@ -91,10 +91,6 @@ public class MainActivity extends Activity {
         });
         SystemBars.lightIcons(this, !prefs.dark());
 
-        // 首次启动先确认隐私政策（v2.9.6）：政策里写的是"点击同意"，实现必须真的是点击，
-        // 不能靠"安装即同意"。不同意就退出，见 PrivacyGate 的注释。
-        PrivacyGate.askIfNeeded(this, prefs);
-
         adapter = new Adapter();
         listView.setAdapter(adapter);
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
@@ -123,18 +119,38 @@ public class MainActivity extends Activity {
             }
         });
 
-        File initial = null;
-        String last = prefs.lastDir();
-        if (last != null) {
-            File f = new File(last);
-            if (f.isDirectory()) initial = f;
-        }
-        current = initial != null ? initial : FileScanner.root();
+        // 首次启动先确认隐私政策（v2.9.6）：政策里写的是"点击同意"，实现必须真的是点击，
+        // 不能靠"安装即同意"。不同意就退出，见 PrivacyGate 的注释。
+        // 放在 onCreate 最后：回调里会用到上面刚建好的视图与 adapter。
+        // v2.9.8：用户点「同意并继续」之后才调 refresh() 去申请权限、读目录；在那之前
+        // onResume() 会因为 privacyAccepted() 为 false 直接返回，不会碰存储。
+        PrivacyGate.askIfNeeded(this, prefs, new PrivacyGate.OnAgreed() {
+            @Override
+            public void onAgreed() {
+                refresh();
+            }
+        });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        // 隐私政策还没确认（首启弹窗还开着）时什么都不做：不申请权限、不列目录。
+        // 点「不同意」会直接 finish()；点「同意并继续」由 PrivacyGate 回调 refresh()。
+        if (!prefs.privacyAccepted()) return;
+        refresh();
+    }
+
+    /**
+     * 隐私确认通过之后的首页刷新：权限提示、首次自动申请存储权限、读当前目录。
+     *
+     * <p>v2.9.8 从 onResume 抽出来。以前这段直接写在 onResume 里，而 {@code AlertDialog.show()}
+     * 不阻塞生命周期——首启时 {@code onCreate} 弹完隐私框，{@code onResume} 立刻执行，
+     * 于是用户还没点同意，Android 7–10 就先弹了系统存储权限框（两个框叠在一起），
+     * 目录也已经开始读了。隐私政策写的是"点击同意后"，实现必须与它一致。</p>
+     */
+    private void refresh() {
+        if (current == null) current = initialDir();
         boolean ok = hasStorageAccess();
         btnGrant.setVisibility(ok ? View.GONE : View.VISIBLE);
         hintView.setVisibility(ok ? View.GONE : View.VISIBLE);
@@ -146,6 +162,21 @@ public class MainActivity extends Activity {
                     REQ_STORAGE_LEGACY);
         }
         load(current);
+    }
+
+    /**
+     * 起始目录：读上一次停留在哪（仍然存在才用），否则存储根目录。
+     *
+     * <p>v2.9.8 起从 onCreate 挪到这里按需调用——{@code File.isDirectory()} 对
+     * 外置存储是一次 stat，放在 onCreate 里等于用户还没同意隐私政策就先摸了存储。</p>
+     */
+    private File initialDir() {
+        String last = prefs.lastDir();
+        if (last != null) {
+            File f = new File(last);
+            if (f.isDirectory()) return f;
+        }
+        return FileScanner.root();
     }
 
     @Override
@@ -278,6 +309,8 @@ public class MainActivity extends Activity {
     }
 
     private void load(File dir) {
+        // 兜底：隐私政策没确认过就不读存储（正常路径在 onResume / refresh 已经拦过）
+        if (!prefs.privacyAccepted()) return;
         if (dir == null) dir = FileScanner.root();
         current = dir;
 
