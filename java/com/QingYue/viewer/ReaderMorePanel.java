@@ -17,7 +17,7 @@ import java.util.List;
  *
  * 职责只有一件：把「图标 + 标题 + 一句说明」的行摆进面板，并负责遮罩的淡入淡出。
  *
- * <p>面板本身是 {@link ScrollView}（v2.9.5 改）：PDF 模式下有 8 项，在 600dp 高的机器上
+ * <p>面板本身是 {@link ScrollView}（v2.9.5 改，v2.9.9sp2 恢复右上角悬浮小窗并保留滚动）：PDF 模式下有 8 项，在 600dp 高的机器上
  * 加起来超过一屏，之前的 wrap_content LinearLayout 会被父布局直接裁掉，
  * 最后一项只剩半个字，而且滑不动、点不到。</p>
  * 至于有哪些行、点了做什么，由调用方（ReaderActivity）决定 —— 那边只负责
@@ -74,10 +74,13 @@ final class ReaderMorePanel {
         panel.scrollTo(0, 0);
         scrim.setVisibility(View.VISIBLE);
         scrim.setAlpha(0f);
-        scrim.animate().alpha(1f).setDuration(120).start();
+        scrim.animate().alpha(1f).setDuration(150).start();
+        // 右上角悬浮小窗：从上方轻微下落并淡入
+        float d = host.getResources().getDisplayMetrics().density;
         panel.setVisibility(View.VISIBLE);
         panel.setAlpha(0f);
-        panel.animate().alpha(1f).setDuration(120).start();
+        panel.setTranslationY(-10 * d);
+        panel.animate().alpha(1f).translationY(0f).setDuration(160).start();
     }
 
     void hide() {
@@ -86,6 +89,7 @@ final class ReaderMorePanel {
         panel.animate().cancel();
         scrim.setAlpha(1f);
         panel.setAlpha(1f);
+        panel.setTranslationY(0f);
         scrim.setVisibility(View.GONE);
         panel.setVisibility(View.GONE);
     }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 首页列表的分组标题（文件夹 / 文档） -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/headerTitle"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="4dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="4dp"
+    android:paddingBottom="6dp"
+    android:textColor="?attr/subText"
+    android:textSize="12sp"
+    android:textStyle="bold"
+    android:letterSpacing="0.04" />

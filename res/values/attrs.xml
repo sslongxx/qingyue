@@ -9,4 +9,6 @@
     <attr name="cardStroke" format="color" />
     <attr name="iconBtnBg" format="color" />
     <attr name="pillBg" format="color" />
+    <attr name="subText" format="color" />
+    <attr name="onAccent" format="color" />
 </resources>

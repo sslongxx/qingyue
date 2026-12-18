@@ -16,7 +16,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
-import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.ListView;
@@ -39,12 +38,14 @@ public class MainActivity extends Activity {
     private Prefs prefs;
     private ListView listView;
     private TextView pathView, emptyView, hintView, titleView, countView;
-    private ImageButton btnUp, btnOpen;
-    private Button btnGrant;
+    private ImageButton btnUp, btnOpen, btnSettings;
+    private TextView btnGrant;
     /** 空文件夹时的整块提示（图标 + 文字）。 */
     private View emptyGroup;
     /** 卡片底色：用来给类型图标配一块"淡色底"。 */
     private int cardBgColor;
+    /** 次要文字色（路径、元信息、类型标签共用）。 */
+    private int subTextColor;
     private final List<DocItem> items = new ArrayList<>();
     private Adapter adapter;
     private File current;
@@ -68,8 +69,10 @@ public class MainActivity extends Activity {
         countView = (TextView) findViewById(R.id.count);
         btnUp = (ImageButton) findViewById(R.id.btnUp);
         btnOpen = (ImageButton) findViewById(R.id.btnOpen);
-        btnGrant = (Button) findViewById(R.id.btnGrant);
+        btnSettings = (ImageButton) findViewById(R.id.btnSettings);
+        btnGrant = (TextView) findViewById(R.id.btnGrant);
         cardBgColor = ThemeColors.resolve(this, R.attr.cardBg, 0xFFFFFFFF);
+        subTextColor = ThemeColors.resolve(this, R.attr.subText, 0xFF5F6B7D);
 
         // Android 15+ 且 targetSdk>=35 时窗口是 edge-to-edge 的：标题区要给状态栏让位，
         // 列表底部要给手势条让位，否则第一行文字贴着时间、最后一行点不到。
@@ -98,7 +101,8 @@ public class MainActivity extends Activity {
         listView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (position >= 0 && position < items.size()) onItemClicked(items.get(position));
+                DocItem item = adapter.itemAt(position);
+                if (item != null) onItemClicked(item);
             }
         });
 
@@ -112,6 +116,12 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 goUp();
+            }
+        });
+        btnSettings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, SettingsActivity.class));
             }
         });
         btnGrant.setOnClickListener(new View.OnClickListener() {
@@ -375,7 +385,7 @@ public class MainActivity extends Activity {
     private void applyDirList(DirList res) {
         items.clear();
         items.addAll(res.items);
-        adapter.notifyDataSetChanged();
+        adapter.setItems(res.items);
 
         if (!res.readable) {
             emptyView.setText(R.string.no_permission_dir);
@@ -438,15 +448,70 @@ public class MainActivity extends Activity {
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(millis));
     }
 
+    private static final class Row {
+        /** 非空表示这是一个列表项；为空表示分组标题。 */
+        final DocItem item;
+        final String title;
+        /** 0 单行 1 组首 2 组中 3 组尾。 */
+        final int bg;
+        final boolean divider;
+
+        Row(DocItem item, String title, int bg, boolean divider) {
+            this.item = item;
+            this.title = title;
+            this.bg = bg;
+            this.divider = divider;
+        }
+    }
+
     private final class Adapter extends BaseAdapter {
+        private static final int BG_SINGLE = 0;
+        private static final int BG_TOP = 1;
+        private static final int BG_MID = 2;
+        private static final int BG_BOTTOM = 3;
+
+        private final List<Row> rows = new ArrayList<>();
+
+        /** 把平铺的文件列表按「文件夹 / 文档」分组，生成带首中尾样式的显示行。 */
+        void setItems(List<DocItem> src) {
+            rows.clear();
+            List<DocItem> dirs = new ArrayList<>();
+            List<DocItem> docs = new ArrayList<>();
+            if (src != null) {
+                for (DocItem it : src) {
+                    if (it.isDir) dirs.add(it);
+                    else docs.add(it);
+                }
+            }
+            if (!dirs.isEmpty()) appendGroup(getString(R.string.folder_label), dirs);
+            if (!docs.isEmpty()) appendGroup(getString(R.string.group_docs), docs);
+            notifyDataSetChanged();
+        }
+
+        private void appendGroup(String title, List<DocItem> group) {
+            rows.add(new Row(null, title + " · " + group.size(), 0, false));
+            int n = group.size();
+            for (int i = 0; i < n; i++) {
+                int bg = n == 1 ? BG_SINGLE
+                        : (i == 0 ? BG_TOP : (i == n - 1 ? BG_BOTTOM : BG_MID));
+                rows.add(new Row(group.get(i), null, bg, i < n - 1));
+            }
+        }
+
+        /** 位置对应的文档项；分组标题行返回 null。 */
+        DocItem itemAt(int position) {
+            if (position < 0 || position >= rows.size()) return null;
+            return rows.get(position).item;
+        }
+
         @Override
         public int getCount() {
-            return items.size();
+            return rows.size();
         }
 
         @Override
         public Object getItem(int position) {
-            return items.get(position);
+            return rows.get(position);
         }
 
         @Override
@@ -455,7 +520,37 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public int getViewTypeCount() {
+            return 2;
+        }
+
+        @Override
+        public int getItemViewType(int position) {
+            return rows.get(position).item == null ? 0 : 1;
+        }
+
+        private int backgroundFor(int bg) {
+            switch (bg) {
+                case BG_TOP: return R.drawable.home_row_top;
+                case BG_MID: return R.drawable.home_row_mid;
+                case BG_BOTTOM: return R.drawable.home_row_bottom;
+                default: return R.drawable.home_card_bg;
+            }
+        }
+
+        @Override
         public View getView(int position, View convertView, ViewGroup parent) {
+            Row row = rows.get(position);
+            if (row.item == null) {
+                View hv = convertView;
+                if (hv == null) {
+                    hv = LayoutInflater.from(MainActivity.this)
+                            .inflate(R.layout.item_header, parent, false);
+                }
+                ((TextView) hv.findViewById(R.id.headerTitle)).setText(row.title);
+                return hv;
+            }
+
             // ViewHolder 复用（v2.8.2）：convertView 非空时直接取 tag 里的子视图引用，
             // 不再每行每帧重复 findViewById（列表快速滚动时能明显少掉查找与 GC 压力）。
             View v = convertView;
@@ -467,18 +562,22 @@ public class MainActivity extends Activity {
                 h.name = (TextView) v.findViewById(R.id.name);
                 h.meta = (TextView) v.findViewById(R.id.meta);
                 h.typeLabel = (TextView) v.findViewById(R.id.typeLabel);
+                h.divider = v.findViewById(R.id.divider);
                 v.setTag(h);
             } else {
                 h = (ViewHolder) v.getTag();
             }
-            DocItem it = items.get(position);
+            DocItem it = row.item;
 
             int color = it.isDir ? getResources().getColor(R.color.type_dir) : colorFor(it.type);
             h.name.setText(it.name);
             h.badge.setImageResource(it.isDir ? R.drawable.ic_folder : R.drawable.ic_file);
             h.badge.setColorFilter(color);
             h.badge.setBackground(typeTile(color));
-            h.typeLabel.setTextColor(color);
+            // 左侧色块已经提供类型识别，右侧标签用中性色，避免一屏太多颜色
+            h.typeLabel.setTextColor(subTextColor);
+            h.divider.setVisibility(row.divider ? View.VISIBLE : View.GONE);
+            v.setBackgroundResource(backgroundFor(row.bg));
             if (it.isDir) {
                 h.typeLabel.setText("目录");
                 h.meta.setText(getString(R.string.folder_label));
@@ -489,12 +588,13 @@ public class MainActivity extends Activity {
             return v;
         }
 
-        /** getView 的复用标签：缓存一行的四个子视图引用。 */
+        /** getView 的复用标签：缓存一行的子视图引用。 */
         private final class ViewHolder {
             ImageView badge;
             TextView name;
             TextView meta;
             TextView typeLabel;
+            View divider;
         }
     }
 }

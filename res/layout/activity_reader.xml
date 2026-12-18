@@ -40,16 +40,17 @@
     <LinearLayout
         android:id="@+id/topBar"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="48dp"
         android:layout_gravity="top"
         android:layout_marginStart="12dp"
         android:layout_marginTop="26dp"
         android:layout_marginEnd="12dp"
         android:background="@drawable/reader_bar_bg"
+        android:elevation="3dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="18dp"
-        android:paddingEnd="6dp">
+        android:paddingEnd="2dp">
 
         <TextView
             android:id="@+id/fileName"
@@ -59,53 +60,38 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="?android:attr/textColorPrimary"
-            android:textSize="13.5sp" />
-
-        <TextView
-            android:id="@+id/pageInfo"
-            android:layout_width="wrap_content"
-            android:layout_height="26dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/reader_pill_bg"
-            android:gravity="center"
-            android:minWidth="62dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:textColor="?android:attr/colorAccent"
-            android:textSize="11.5sp"
-            android:textStyle="bold" />
+            android:textSize="14sp" />
 
         <ImageButton
             android:id="@+id/btnOverview"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="2dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/overview"
-            android:padding="10dp"
+            android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_grid"
             android:tint="?android:attr/textColorSecondary" />
 
         <ImageButton
             android:id="@+id/btnNight"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/night"
-            android:padding="10dp"
+            android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_moon"
             android:tint="?android:attr/textColorSecondary" />
 
         <ImageButton
             android:id="@+id/btnMore"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:layout_marginEnd="2dp"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/more"
-            android:padding="10dp"
+            android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_dots"
             android:tint="?android:attr/textColorSecondary" />
@@ -119,17 +105,19 @@
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="28dp"
         android:background="@drawable/reader_bar_bg"
+        android:elevation="3dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="18dp"
+        android:paddingStart="14dp"
         android:paddingTop="2dp"
-        android:paddingEnd="20dp"
+        android:paddingEnd="14dp"
         android:paddingBottom="2dp"
         android:visibility="gone">
 
         <ImageView
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:id="@+id/quickIcon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
             android:contentDescription="@null"
             android:src="@drawable/ic_sliders"
             android:tint="?android:attr/colorAccent" />
@@ -138,19 +126,36 @@
             android:id="@+id/quickLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:minWidth="52dp"
+            android:layout_marginStart="6dp"
+            android:minWidth="46dp"
             android:textColor="?android:attr/textColorPrimary"
-            android:textSize="12.5sp" />
+            android:textSize="12sp" />
 
         <SeekBar
             android:id="@+id/quickSeek"
-            android:layout_width="150dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_width="110dp"
+            android:layout_height="32dp"
+            android:layout_marginStart="4dp"
             android:max="5"
-            android:progressTint="?android:attr/colorAccent"
-            android:thumbTint="?android:attr/colorAccent" />
+            android:maxHeight="32dp"
+            android:minHeight="32dp"
+            android:progressDrawable="@drawable/seek_track"
+            android:splitTrack="false"
+            android:thumb="@drawable/seek_thumb" />
+
+        <TextView
+            android:id="@+id/pageInfo"
+            android:layout_width="wrap_content"
+            android:layout_height="26dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/reader_pill_bg"
+            android:gravity="center"
+            android:minWidth="54dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:textColor="?android:attr/colorAccent"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <!-- ⋯ 浮层：遮罩 + 面板 -->
@@ -168,15 +173,18 @@
     -->
     <ScrollView
         android:id="@+id/morePanel"
-        android:layout_width="240dp"
+        android:layout_width="252dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_marginTop="82dp"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="16dp"
-        android:background="@drawable/reader_panel_bg"
-        android:paddingTop="8dp"
-        android:paddingBottom="8dp"
+        android:layout_marginTop="86dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginBottom="18dp"
+        android:background="@drawable/reader_sheet_bg"
+        android:clipToOutline="true"
+        android:elevation="10dp"
+        android:overScrollMode="never"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
         android:scrollbars="none"
         android:visibility="gone">
 
@@ -192,5 +200,6 @@
         android:id="@+id/overview"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:elevation="20dp"
         android:visibility="gone" />
 </FrameLayout>

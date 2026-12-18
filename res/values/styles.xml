@@ -13,6 +13,8 @@
         <item name="cardStroke">#1A1565C0</item>
         <item name="iconBtnBg">#FFFFFFFF</item>
         <item name="pillBg">#1F1565C0</item>
+        <item name="subText">#FF5F6B7D</item>
+        <item name="onAccent">#FFFFFFFF</item>
     </style>
 
     <!-- 夜间主题 -->
@@ -24,5 +26,7 @@
         <item name="cardStroke">#24FFFFFF</item>
         <item name="iconBtnBg">#FF191D23</item>
         <item name="pillBg">#2664B5F6</item>
+        <item name="subText">#FFA6AFBD</item>
+        <item name="onAccent">#FF0F1216</item>
     </style>
 </resources>

@@ -44,16 +44,30 @@
                 android:layout_marginTop="3dp"
                 android:ellipsize="middle"
                 android:maxLines="1"
-                android:textColor="?android:attr/textColorSecondary"
+                android:textColor="?attr/subText"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/btnSettings"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/home_icon_btn_bg"
+            android:contentDescription="@string/settings"
+            android:elevation="1.5dp"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_settings"
+            android:tint="?android:attr/colorAccent" />
 
         <ImageButton
             android:id="@+id/btnUp"
             android:layout_width="46dp"
             android:layout_height="46dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/home_icon_btn_bg"
             android:contentDescription="@string/up"
+            android:elevation="1.5dp"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_up"
@@ -66,21 +80,31 @@
             android:layout_marginStart="10dp"
             android:background="@drawable/home_icon_btn_bg"
             android:contentDescription="@string/open_file"
+            android:elevation="1.5dp"
             android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_plus"
             android:tint="?android:attr/colorAccent" />
     </LinearLayout>
 
-    <Button
+    <TextView
         android:id="@+id/btnGrant"
         android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+        android:layout_height="42dp"
         android:layout_marginStart="16dp"
-        android:minWidth="0dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/pill_button_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp"
         android:text="@string/grant"
-        android:textAllCaps="false"
+        android:textColor="?attr/onAccent"
         android:textSize="13sp"
+        android:textStyle="bold"
         android:visibility="gone" />
 
     <FrameLayout
@@ -111,12 +135,13 @@
             android:visibility="gone">
 
             <ImageView
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:alpha="0.35"
+                android:layout_width="88dp"
+                android:layout_height="88dp"
+                android:background="@drawable/empty_icon_bg"
                 android:contentDescription="@null"
+                android:padding="24dp"
                 android:src="@drawable/ic_folder"
-                android:tint="?android:attr/textColorSecondary" />
+                android:tint="?attr/subText" />
 
             <TextView
                 android:id="@+id/empty"
@@ -125,7 +150,7 @@
                 android:layout_marginTop="14dp"
                 android:gravity="center"
                 android:text="@string/empty_dir"
-                android:textColor="?android:attr/textColorSecondary"
+                android:textColor="?attr/subText"
                 android:textSize="14sp" />
         </LinearLayout>
     </FrameLayout>
@@ -137,7 +162,7 @@
         android:paddingStart="22dp"
         android:paddingTop="4dp"
         android:paddingEnd="22dp"
-        android:textColor="?android:attr/textColorSecondary"
+        android:textColor="?attr/subText"
         android:textSize="12sp" />
 
     <TextView
@@ -148,7 +173,7 @@
         android:paddingTop="4dp"
         android:paddingEnd="22dp"
         android:paddingBottom="14dp"
-        android:textColor="?android:attr/textColorSecondary"
+        android:textColor="?attr/subText"
         android:textSize="11sp"
         android:visibility="gone" />
 </LinearLayout>

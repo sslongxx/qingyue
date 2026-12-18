@@ -10,11 +10,14 @@
     <string name="no_permission_dir">无法读取该文件夹（可能是权限不足）</string>
     <string name="file_count">共 %1$d 个文档</string>
     <string name="folder_label">文件夹</string>
+    <string name="group_docs">文档</string>
     <string name="loading">正在载入…</string>
 
     <string name="page_of">%1$d / %2$d</string>
-    <string name="jump">跳页</string>
-    <string name="jump_title">跳到第几页（1 - %1$d）</string>
+    <string name="jump">输入页码</string>
+    <string name="jump_total">/ %1$d</string>
+    <string name="jump_action">跳转</string>
+    <string name="jump_range_error">请输入 1 – %1$d 之间的页码</string>
     <string name="ok">确定</string>
     <string name="cancel">取消</string>
     <string name="night">夜间</string>
@@ -46,7 +49,7 @@
 
     <string name="unsupported_docx">无法显示该 docx\n请确认文件完整后重试</string>
     <string name="unsupported_doc">doc（旧版 Word 二进制格式）将在后续版本加入\n届时按纯文本降级显示</string>
-    <string name="unsupported_other">暂不支持该格式\n当前支持 PDF、docx 与 txt</string>
+    <string name="unsupported_other">暂不支持该格式\n当前支持 PDF、EPUB、Word（docx）、PPT（pptx）与 TXT</string>
     <string name="docx_failed">无法打开该 docx：\n%1$s</string>
     <string name="pdf_encrypted">该 PDF 已加密，需要打开密码。\n当前版本暂不支持加密文档。</string>
     <string name="pdf_failed">无法打开该文档：\n%1$s</string>
@@ -101,6 +104,10 @@
     <string name="privacy_disagree">不同意</string>
     <string name="privacy_read_full">查看全文</string>
     <string name="privacy_policy">隐私政策</string>
+    <string name="privacy_policy_hint">查看隐私政策全文</string>
+    <string name="user_agreement_hint">查看用户协议全文</string>
+    <string name="settings">设置</string>
+    <string name="back">返回</string>
     <string name="user_agreement">用户协议</string>
     <string name="privacy_load_failed">条款文本读取失败。完整内容见开源仓库 docs 目录。</string>
 

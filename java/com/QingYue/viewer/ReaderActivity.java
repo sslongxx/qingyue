@@ -3,24 +3,33 @@ package com.QingYue.viewer;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.MenuItem;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -78,6 +87,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private static final float[] FONT_STEPS = QuickSteps.FONT;
 
     private View quickBar;
+    private ImageView quickIcon;
     private TextView quickLabel;
     private SeekBar quickSeek;
     private int quickMode = QUICK_NONE;
@@ -115,6 +125,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         docxView = (DocxView) findViewById(R.id.docxView);
         txtView = (TxtView) findViewById(R.id.txtView);
         quickBar = findViewById(R.id.quickBar);
+        quickIcon = (ImageView) findViewById(R.id.quickIcon);
         quickLabel = (TextView) findViewById(R.id.quickLabel);
         quickSeek = (SeekBar) findViewById(R.id.quickSeek);
         moreScrim = findViewById(R.id.moreScrim);
@@ -458,7 +469,10 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     // ------------------------------------------------------------ 左上角快捷条 / 倍率锁定（v1.7）
 
-    /** 按当前打开的文档类型切换快捷条：TXT 调字号、PDF 调倍率、docx 不显示。 */
+    /**
+     * 按当前打开的文档类型切换快捷条：TXT 调字号、PDF 调倍率、docx/pptx 只有页码胶囊。
+     * v2.9.9sp 起页码从顶栏挪到底部胶囊里，把顶栏的宽度留给文件名。
+     */
     private void updateControls() {
         boolean pdf = pageView.getVisibility() == View.VISIBLE;
         boolean txt = txtView.getVisibility() == View.VISIBLE;
@@ -469,27 +483,31 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     private void applyQuickMode() {
         if (quickBar == null) return;
-        if (quickMode == QUICK_NONE) {
-            quickBar.setVisibility(View.GONE);
-            return;
-        }
+        boolean slider = quickMode != QUICK_NONE;
         quickSeeking = true;
         if (quickMode == QUICK_ZOOM) {
             quickSeek.setMax(ZOOM_STEPS.length - 1);
             float z = pageView.currentZoom();
             quickSeek.setProgress(QuickSteps.nearestIndex(ZOOM_STEPS, z));
             quickLabel.setText(getString(R.string.quick_zoom, Math.round(z * 100)));
-        } else {
+        } else if (quickMode == QUICK_FONT) {
             quickSeek.setMax(FONT_STEPS.length - 1);
             float sp = txtView.fontSizeSp();
             quickSeek.setProgress(QuickSteps.nearestIndex(FONT_STEPS, sp));
             quickLabel.setText(getString(R.string.quick_font, Math.round(sp)));
         }
         quickSeeking = false;
+        int vis = slider ? View.VISIBLE : View.GONE;
+        if (quickIcon != null) quickIcon.setVisibility(vis);
+        quickLabel.setVisibility(vis);
+        quickSeek.setVisibility(vis);
+        // 只剩页码胶囊时收紧左右留白，不要宽宽一条空胶囊
+        int padH = Math.round((slider ? 14f : 8f) * getResources().getDisplayMetrics().density);
+        quickBar.setPadding(padH, quickBar.getPaddingTop(), padH, quickBar.getPaddingBottom());
         quickBar.setVisibility(topBar.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
     }
 
-    /** 单击内容区：显示 / 隐藏顶栏与快捷条。 */
+    /** 单击内容区：显示 / 隐藏顶栏与底部胶囊。 */
     private void toggleBars() {
         if (morePanelUi != null && morePanelUi.isShowing()) {
             hideMorePanel();
@@ -497,7 +515,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }
         boolean show = topBar.getVisibility() != View.VISIBLE;
         topBar.setVisibility(show ? View.VISIBLE : View.GONE);
-        quickBar.setVisibility(show && quickMode != QUICK_NONE ? View.VISIBLE : View.GONE);
+        quickBar.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     /** TXT：打开本地文件（排版在视图后台线程做）。 */
@@ -547,28 +565,82 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         placeholder.setVisibility(View.VISIBLE);
     }
 
+    /**
+     * 跳转页码对话框（v2.9.9sp2）：一行「页码 / 总页数 + 跳转」的紧凑卡片。
+     * 输入不合法时在卡片内就地显示红字，不弹 Toast —— Toast 会排队，
+     * 连点几十次后旧提示能在屏幕上滞留几十秒。
+     */
     private void showJumpDialog() {
         if (pageView.pageCount() <= 0) return;
-        final EditText edit = new EditText(this);
-        edit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        final int total = pageView.pageCount();
+        final Dialog dlg = new Dialog(this);
+        // 用 Activity 的 Context 解析布局：对话框自带的主题里没有 cardBg / subText 这些自定义属性
+        View content = LayoutInflater.from(this).inflate(R.layout.dialog_jump, null);
+        dlg.setContentView(content);
+        final EditText edit = (EditText) content.findViewById(R.id.jumpInput);
+        TextView totalView = (TextView) content.findViewById(R.id.jumpTotal);
+        final TextView error = (TextView) content.findViewById(R.id.jumpError);
+        totalView.setText(getString(R.string.jump_total, total));
         edit.setText(String.valueOf(pageView.currentPage() + 1));
         edit.setSelectAllOnFocus(true);
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.jump_title, pageView.pageCount()))
-                .setView(edit)
-                .setPositiveButton(R.string.ok, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        try {
-                            int p = Integer.parseInt(edit.getText().toString().trim());
-                            pageView.jumpToPage(p - 1);
-                        } catch (Exception e) {
-                            Toast.makeText(ReaderActivity.this, R.string.jump, Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+
+        final Runnable submit = new Runnable() {
+            @Override
+            public void run() {
+                int p;
+                try {
+                    p = Integer.parseInt(edit.getText().toString().trim());
+                } catch (Exception e) {
+                    p = -1;
+                }
+                if (p < 1 || p > total) {
+                    error.setText(getString(R.string.jump_range_error, total));
+                    error.setVisibility(View.VISIBLE);
+                    return;
+                }
+                dlg.dismiss();
+                pageView.jumpToPage(p - 1);
+            }
+        };
+        content.findViewById(R.id.jumpOk).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                submit.run();
+            }
+        });
+        edit.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (error.getVisibility() == View.VISIBLE) error.setVisibility(View.GONE);
+            }
+        });
+        edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    submit.run();
+                    return true;
+                }
+                return false;
+            }
+        });
+        dlg.show();
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.45f);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     // ------------------------------------------------------------ 书签（v2.9）
@@ -820,6 +892,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     /** 按当前文档类型列出菜单项；视图构建交给 {@link ReaderMorePanel}。 */
     private void showMorePanel() {
         if (morePanel == null) return;
+        // 总览盖住整屏时「更多」不该从底下钻出来
+        if (overview != null && overview.isOpen()) return;
         List<ReaderMorePanel.Row> rows = new ArrayList<>();
         boolean pdf = pageView.getVisibility() == View.VISIBLE;
         boolean docx = docxView.getVisibility() == View.VISIBLE;
@@ -833,7 +907,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
             rows.add(ReaderMorePanel.row(R.drawable.ic_jump, getString(R.string.jump),
-                    "直接输入页码跳过去", new Runnable() {
+                    "输入页码，直接翻到那一页", new Runnable() {
                         @Override
                         public void run() {
                             showJumpDialog();
@@ -899,13 +973,6 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
         }
-        rows.add(ReaderMorePanel.row(R.drawable.ic_legal, getString(R.string.privacy_policy),
-                "隐私政策与用户协议全文", new Runnable() {
-                    @Override
-                    public void run() {
-                        PrivacyGate.showChooser(ReaderActivity.this);
-                    }
-                }));
         rows.add(new ReaderMorePanel.Row(R.drawable.ic_close, getString(R.string.close_doc),
                 "回到文件列表", true, false, new Runnable() {
             @Override
@@ -971,9 +1038,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             if (basePanelBottom >= 0) lp.bottomMargin = basePanelBottom + bottom;
             morePanel.setLayoutParams(lp);
         }
-        // 正文顶部留白 = 顶栏高 + 32dp 间隙 + 状态栏。顶栏还没测量出来时按 46dp 算。
+        // 正文顶部留白 = 顶栏高 + 32dp 间隙 + 状态栏。顶栏还没测量出来时按 48dp 算。
         int barH = topBar != null && topBar.getHeight() > 0
-                ? topBar.getHeight() : (int) (46 * d);
+                ? topBar.getHeight() : (int) (48 * d);
         int barInset = barH + (int) (32 * d) + top;
         pageView.setTopInset(barInset);
         // 右侧快速滚动条同样从胶囊下沿开始，顶端滑块才抓得到
@@ -1164,6 +1231,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             return;
         }
         // 面板盖住整屏，正文那边的渲染就没必要排队了
+        if (morePanelUi != null && morePanelUi.isShowing()) hideMorePanel();
         pageView.setPaused(true);
         overview.open(pageView, night);
         overview.setAlpha(0f);

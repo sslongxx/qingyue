@@ -112,6 +112,15 @@ final class PrivacyGate {
                 .show();
     }
 
+    /** 设置页入口：直接展示隐私政策 / 用户协议全文。 */
+    static void showPrivacyPolicy(Activity host) {
+        showText(host, R.string.privacy_policy, R.raw.privacy_policy);
+    }
+
+    static void showUserAgreement(Activity host) {
+        showText(host, R.string.user_agreement, R.raw.user_agreement);
+    }
+
     /** 条款全文对话框：可滚动，长文不会撑破屏幕。 */
     private static void showText(Activity host, int titleRes, int rawRes) {
         float d = host.getResources().getDisplayMetrics().density;
