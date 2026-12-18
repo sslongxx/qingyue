@@ -1,5 +1,53 @@
 # 变更记录
 
+## v2.9.9sp3 (versionCode 47) — 界面改版：设置页、跳页弹窗与更多小窗
+
+`2.9.9sp`（versionCode 45）与 `2.9.9sp2`（versionCode 46）是本地体验包，没有单独发布；
+`sp3` 把三轮界面改动汇总，版本号按“特别版第 3 次更新”命名（`sp` = special）。
+
+### 主界面
+
+| 项 | 说明 |
+|---|---|
+| 文件列表分组 | `item_file.xml` 改为卡片式分组行：按「文件夹 / 文档」分成两组，加分组标题；行内 38dp 徽标、15.5sp 名称、12sp 路径信息与类型标签，每条缩进用分隔线区分；`Adapter` 改为分组模型（`Row(item,title,bg,divider)`），保留 ViewHolder 与复用 |
+| 授权入口 | 「授予文件访问权限」由系统 Button 改为胶囊按钮（`pill_button_bg`、`onAccent`、42dp）；空状态图标改为 88dp 圆底 |
+| 顶栏 | 右上角按钮改为 46dp 圆形按钮并加 `elevation`；新增齿轮按钮进入设置页 |
+
+### 阅读界面
+
+| 项 | 说明 |
+|---|---|
+| 顶栏与触控区 | 顶栏 48dp、三枚图标点击区 44dp、标题占满剩余宽度；`onBackPressed` 等逻辑随视图 id 保持 |
+| 底部快速栏 | 自绘滑块轨道/滑块（`seek_track` / `seek_thumb`，110dp），页码改为胶囊显示；docx / pptx 未提供快速滑块，只显示页码胶囊，滑块隐藏 |
+| 更多面板 | 恢复为右上角悬浮小窗（252dp、圆角 18dp、`elevation=10dp`），从上方淡入，保留 `ScrollView` 滚动 |
+| 总览层级 | 总览 `elevation` 提到 20dp，修复被顶栏/更多小窗遮挡的问题；打开总览前先收起更多小窗，小窗已打开时不再叠加打开总览 |
+| 设置入口 | 阅读页 ⋯ 面板移除「隐私政策与用户协议全文」一行，统一收进设置页 |
+
+### 跳页弹窗
+
+- 新增 `dialog_jump.xml`、`dialog_bg.xml`、`dialog_input_bg.xml`，改用透明背景 `Dialog` + `LayoutInflater`，避免主题缺 `cardBg` / `subText` 属性
+- 一行布局：`[输入页码] / 总页数 [跳转]`；删除标题，只保留输入框提示「输入页码」
+- 非法页码不再弹 Toast（连续误触会在 Android 16 上排队刷屏），改为卡片内红字提示「请输入 1 – 总页数 之间的页码」，重新输入即消失
+- 键盘回车（`IME_DONE`）与「跳转」按钮都可提交，范围校验通过后先关弹窗再翻页
+
+### 设置页
+
+- 新增 `SettingsActivity` 与 `activity_settings.xml`：顶部返回按钮 + 标题，卡片内两行「隐私政策」「用户协议」，点击用 `PrivacyGate.showPrivacyPolicy` / `showUserAgreement` 打开全文
+- 跟随应用内日夜设置切换主题和状态栏图标；`AndroidManifest.xml` 注册（`exported=false`）
+- 主界面顶栏新增 `btnSettings`（`ic_settings`）跳转设置页，`btnUp` 相应增加左边距
+
+### 文案与资源
+
+- `unsupported_other` 更新为「当前支持 PDF、EPUB、Word（docx）、PPT（pptx）与 TXT」，补上此前遗漏的格式
+- `jump` 统一为「输入页码」，删除重复的 `jump_title` 与 `jump_input_hint`
+- 新增 `subText`、`onAccent` 主题属性（日夜两套值）及一批圆角/滑块/卡片 drawable
+
+### 验证
+
+- 全量编译通过；纯逻辑回归 9 组全过；`api26_compat_check.sh` / `api28_compat_check.sh` 通过
+- 签名证书与 v2.9.7 一致（SHA-256 `85ba51e8…16ee89f4`），可直接覆盖安装
+- `aapt2 badging` 读回 `versionCode 47` / `2.9.9sp3`；体积 357 095 字节
+
 ## v2.9.9p3 (versionCode 44) — 隐私时序、稳定性与缩放闪屏修复
 
 v2.9.8（versionCode 42）与 v2.9.9（versionCode 43）只构建了本地测试包、没有推送和发布；
