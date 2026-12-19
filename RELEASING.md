@@ -62,19 +62,33 @@ SIGN=0 bash build.sh     # 产出 dist/pdfviewer-vX.Y-unsigned.apk
 1. 改版本号：`build.sh` 顶部的 `VERSION_CODE` / `VERSION_NAME`，以及
    `AndroidManifest.xml` 的 `android:versionCode` / `android:versionName`（两处要一致）。
    版本号规则见 NOTES「七、改代码时的规矩」第 19 条：大改第一位、加功能第二位、
-   优化/修 bug 第三位；`versionCode` 每次 +1。
-2. 构建：`bash build.sh`。
-3. 记下两个指纹（构建日志里会打印）：
+   优化/修 bug 第三位；临时修复加 `pN`（如 `2.9.9p3`），界面/体验特别版加 `spN`
+   （`sp` = special，`N` 为该特别版的第 N 次更新，如 `2.9.9sp3`）；`versionCode` 每次 +1。
+2. 同步说明文档（每次发版必查）：
+   - `CHANGELOG.md` 顶部加本版本条目，写清改了什么、验证结果、APK 体积与 versionCode；
+   - `README.md` 的「最新版本」「安装包」体积与相关功能说明；
+   - 若涉及本地保存的数据、权限或条款入口变化，同步 `docs/privacy-policy.md` /
+     `docs/user-agreement.md`（升版本号、补修订记录、更新附录 C 键名与存储期限），
+     再跑 `python3 tools/make_docs_pdf.py` 重新生成 `res/raw/*.txt` 与 `docs/*.pdf`；
+   - 若改了实现方式、踩到新坑或遗留新债，更新 `NOTES.md` 与 `RELEASING.md`。
+3. 构建：`bash build.sh`，并核对：
+   - `aapt2 dump badging dist/qingyue-vX.Y.apk | head -1`（包名、versionCode、versionName）；
+   - 签名证书指纹仍是 `85ba51e8…16ee89f4`；
+   - 纯逻辑回归 `bash tools/bench/run_pure.sh` 全过、`tools/api26_compat_check.sh` /
+     `tools/api28_compat_check.sh` 通过。
+4. 记下两个指纹（构建日志里会打印）：
 
    ```bash
-   sha256sum dist/pdfviewer-vX.Y.apk          # 文件指纹
-   apksigner verify --print-certs dist/pdfviewer-vX.Y.apk | grep SHA-256
+   sha256sum dist/qingyue-vX.Y.apk          # 文件指纹
+   apksigner verify --print-certs dist/qingyue-vX.Y.apk | grep SHA-256
    ```
 
-4. 把 APK 传到 **GitHub Releases**（仓库里不放二进制），Release 说明里写：
+5. 把 APK 传到 **GitHub Releases**（仓库里不放二进制），Release 说明里写：
    - 版本号与更新内容（对应 CHANGELOG）；
    - APK 的 SHA-256；
    - 签名证书的 SHA-256 指纹（重点：这是判断「是不是官方包」的依据）。
+   本地体验版（`spN` 或未定稿版本）可以只编译不推送、不打 tag，但同样要同步
+   CHANGELOG / README / 隐私政策与用户协议，并升 versionCode。
 
 ## 用户怎么确认下载的是官方包
 

@@ -1390,6 +1390,50 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 
 另外：条款全文要打包进 `res/raw` 让应用内能读。**不要跳浏览器**——一个自称"无网络权限"的应用去调浏览器打开链接，解释成本比多打包 25 KB 高得多。
 
+## 六点二十六、v2.9.9p3 ~ v2.11.3：稳定性、界面改版与排序
+
+这一段是接手后陆续修的问题，按「症状 → 根因 → 现在怎么做」记，改相关代码前先看。
+
+1. **隐私确认的时序**：`PrivacyGate.askIfNeeded()` 的 `onAgreed` 只在用户点「同意」时调用；
+   `MainActivity.onResume()` 若尚未同意直接返回，不触碰列表与权限；`ReaderActivity` 冷启动
+   也必须先走隐私确认再解析文件。改启动路径时别绕过这道门。
+2. **PDF 缩放闪屏**：旧位图不要先 `recycle()` 再渲染新档位；`PdfPageView` 先画旧档位位图
+   （`stale`）并 `requestRender(index)`，新图就绪再替换，只置 null 不主动回收，避免
+   `Canvas: trying to use a recycled bitmap` 与闪白。
+3. **Zip 内部读取要有上限**：`ZipPaths.readBytes(zip, path, maxBytes)` 默认 64MB，
+   `MAX_IMAGE_BYTES` 16MB；docx/pptx 图片按项传上限，`EpubLoader` 超 1600 万字符截断并
+   `Result.truncated` 提示。别再用无上限的 `readAllBytes` 读压缩包条目。
+4. **首页返回不重扫与排序的冲突**：2.10.0 为保留滚动位置，`onResume` 在同目录且权限未变时
+   不再 `load()`；但「查看时间」排序依赖打开文档时写入的 `seen2:<摘要>`，从阅读页返回后
+   列表仍是旧数据，会一直显示「尚未查看」。解法是 `Prefs.viewedRev`（每次 `setViewedAt`
+   加 1），`MainActivity.refresh()` 在该排序下发现 `viewedRev` 变化才强制重载；其他排序
+   保持不重扫。以后给列表加“会由其他页面改动”的状态时，也要走这种版本号判断。
+5. **Toast 不要用在连续点击/错误输入上**：Android 16 的 Toast 会排队，连点几十次会刷屏
+   几十秒（跳页输入非法页码、排序切换都踩过）。错误输入改成卡片内红字提示；排序状态直接
+   显示在分组标题右侧（名称 / 查看时间 / 导入时间），点击循环切换，不弹任何提示。
+6. **自定义 Dialog 的主题属性**：`new Dialog(this)` 默认主题没有应用自定义的 `cardBg` /
+   `subText` 等属性，直接 `setContentView` 会在 inflate 时崩或取不到颜色。跳页弹窗改在
+   Activity 上下文用 `LayoutInflater.from(this).inflate(R.layout.dialog_jump, null)`，再用
+   `Dialog` 承载，透明背景 + `FLAG_DIM_BEHIND`。
+7. **浮层与总览的层级**：`overview` 原来 `elevation=0`，会被顶栏/更多小窗（`elevation`
+   3~10dp）盖住，导致“点开总览变成诡异叠加”。现在总览 `elevation=20dp`，打开前先
+   `hideMorePanel()`，更多小窗打开时不再叠开总览。新增悬浮层时记得同时检查 z 序。
+8. **界面改版（2.9.9sp ~ sp3）**：首页按「文件夹 / 文档」分组，新增 `item_header.xml`
+   分组标题行（首行右侧带排序入口）；新增 `SettingsActivity` 与 `activity_settings.xml`，
+   隐私政策/用户协议全文从阅读页 ⋯ 面板移到设置页（`PrivacyGate.showPrivacyPolicy` /
+   `showUserAgreement`），并在 `AndroidManifest.xml` 以 `exported=false` 注册；阅读页新增
+   自绘滑块 `seek_track` / `seek_thumb` 与底部页码胶囊，docx/pptx 不显示滑块只显示页码。
+   UI 状态仍集中在 `ReaderActivity` / `MainActivity`，新增视图后记得同步 `SystemBars`
+   的 padding 适配与 `toggleBars` 的显隐逻辑。
+9. **文件排序**：`FileScanner.list(dir, sortMode, prefs)` 支持 `SORT_NAME`（名称升序）、
+   `SORT_VIEWED`（查看时间降序，未看过的排在后面按名称）、`SORT_TIME`（修改/导入时间降序）。
+   查看时间在后台线程一次性读入 `Map` 再排序，不要在比较器里反复读 `SharedPreferences`；
+   文件夹与文档仍各自分组排序。
+10. **条款文本改动要三处同步**：`docs/*.md` 是源，改完跑 `python3 tools/make_docs_pdf.py`
+    同时生成 `res/raw/*.txt` 与 `docs/*.pdf`；界面文案（`res/values/strings.xml`）和
+    隐私摘要也要同步。涉及本地保存数据的变更，必须在 `docs/privacy-policy.md` 附录 C
+    增删键名并升政策版本号（v1.2 / 用户协议 v1.3 已补 `sortMode`、`seen2:<摘要>`）。
+
 ## 七、改代码时的规矩
 
 0. **安装 apk 由用户自己来**：构建出新版本后，把 `dist/qingyue-v<版本>.apk` 的路径和
@@ -1532,4 +1576,8 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 | PDF 渲染宽度上限 2000px | 3 倍以上放大发虚。真正解法是分块渲染（只渲染可视区域的高分辨率切片）。 |
 | `DocxView` 726 行 | 段落排版、表格排版、图片缓存、绘制指令流都在一个类里；再拆可按「排版 / 图片缓存 / 绘制」三块分。图片缓存那部分（`ImageKey` + `imageFor` + `trimImageCache`）已经相对独立，可以搬成 `DocxImageCache`。 |
 | Android 8.0 真机验证 | v2.8.0 只做了 minSdk 26 + 编译审计 + 探针；8.0 的旧 PDFium 行为（尤其 native 崩溃）没验证过，见坑 69。 |
-| 功能上没做的 | 自动裁剪白边、页面总览缩略图、加密 PDF、PDF 文本选择/搜索。取舍理由见 [CHANGELOG](CHANGELOG.md) 的"有意没做"清单。 |
+| 功能上没做的 | 自动裁剪白边、加密 PDF、PDF 文本选择/搜索等。取舍理由见 [CHANGELOG](CHANGELOG.md) 的"有意没做"清单。 |
+| 查看时间的局限 | `seen2:<摘要>` 只在打开受支持的文档且成功进入阅读页时写入；从外部 Uri 打开的临时文件无法回写原文件，排序时按「尚未查看」处理；目前也没有单独清除查看记录的入口（只能清除应用数据）。 |
+| 首页排序的读取开销 | `SORT_VIEWED` 每次加载会对目录内每个条目读一次摘要键；目录极大时可考虑缓存查看时间或批量读取，当前只适合普通文件夹。 |
+| 首页列表无搜索 / 长按操作 | 尚未做按文件名搜索、长按重命名/删除/分享；目录内文件极多时也没有分页或增量显示。 |
+| 设置页仍较轻 | 目前只有隐私政策、用户协议两行，尚无「关于（版本号/更新日志）」、主题跟随系统、清除缓存等功能。 |
