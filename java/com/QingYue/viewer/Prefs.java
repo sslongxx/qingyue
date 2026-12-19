@@ -39,6 +39,33 @@ public final class Prefs {
         sp.edit().putBoolean("keepScreenOn", on).apply();
     }
 
+    /** 首页文件排序：0 按名称 / 1 按修改时间（最新在前）/ 2 按查看时间。 */
+    public int sortMode() {
+        return sp.getInt("sortMode", 0);
+    }
+
+    public void setSortMode(int mode) {
+        sp.edit().putInt("sortMode", mode).apply();
+    }
+
+    /** 某份文档最近一次查看的时间（毫秒），没看过返回 0。 */
+    public long viewedAt(String key) {
+        if (key == null || key.isEmpty()) return 0L;
+        return sp.getLong("seen2:" + Keys.digest(key), 0L);
+    }
+
+    public void setViewedAt(String key, long millis) {
+        if (key == null || key.isEmpty()) return;
+        // 同时递增查看记录版本号：首页从阅读页返回时据此判断要刷新「查看时间」排序
+        int rev = sp.getInt("viewedRev", 0) + 1;
+        sp.edit().putLong("seen2:" + Keys.digest(key), millis).putInt("viewedRev", rev).apply();
+    }
+
+    /** 查看记录版本号，每打开一次支持的文档加 1。 */
+    public int viewedRev() {
+        return sp.getInt("viewedRev", 0);
+    }
+
     public String lastDir() {
         return sp.getString("lastDir", null);
     }

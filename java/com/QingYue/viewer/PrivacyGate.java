@@ -92,7 +92,7 @@ final class PrivacyGate {
         });
     }
 
-    /** "查看全文"：先选看哪一份，再展示。阅读页的 ⋯ 菜单也复用这里。 */
+    /** "查看全文"：首次启动摘要里的入口，先选看哪一份，再展示。 */
     static void showChooser(final Activity host) {
         new AlertDialog.Builder(host)
                 .setTitle(R.string.privacy_read_full)

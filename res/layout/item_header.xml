@@ -1,14 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 首页列表的分组标题（文件夹 / 文档） -->
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/headerTitle"
+<!-- 首页列表的分组标题（文件夹 / 文档），首组右侧带排序切换（v2.10.1） -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="38dp"
+    android:orientation="horizontal"
     android:paddingStart="4dp"
-    android:paddingTop="14dp"
+    android:paddingTop="8dp"
     android:paddingEnd="4dp"
-    android:paddingBottom="6dp"
-    android:textColor="?attr/subText"
-    android:textSize="12sp"
-    android:textStyle="bold"
-    android:letterSpacing="0.04" />
+    android:paddingBottom="0dp">
+
+    <TextView
+        android:id="@+id/headerTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="?attr/subText"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:letterSpacing="0.04" />
+
+    <TextView
+        android:id="@+id/headerSort"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:paddingStart="10dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="6dp"
+        android:textColor="?android:attr/colorAccent"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+</LinearLayout>

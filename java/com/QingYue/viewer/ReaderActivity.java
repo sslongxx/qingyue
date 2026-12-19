@@ -382,6 +382,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
      * 而 openXxx 都是异步的（后台线程），调用顺序对它没有影响。
      */
     private void routeByType(int type, File file, Uri uri) {
+        // v2.11.0：首页可按「查看时间」排序，打开支持的文档时记下本次查看时间
+        if (docKey != null && (type == DocItem.TYPE_PDF || type == DocItem.TYPE_DOCX
+                || type == DocItem.TYPE_TXT || type == DocItem.TYPE_EPUB
+                || type == DocItem.TYPE_PPTX)) {
+            prefs.setViewedAt(docKey, System.currentTimeMillis());
+        }
         switch (type) {
             case DocItem.TYPE_DOCX:
                 epubMode = false;

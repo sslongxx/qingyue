@@ -52,6 +52,12 @@ public class MainActivity extends Activity {
     private boolean autoAsked;
     /** 目录列举请求序号：只让最后一次请求的结果上屏。 */
     private int loadSeq;
+    /** 是否已发起过至少一次目录加载；用于 onResume 时避免同目录重复扫描。 */
+    private boolean loadedOnce;
+    /** 上一次刷新时的存储权限状态；权限变化时即使 onResume 也要重扫。 */
+    private boolean lastAccessOk;
+    /** 上次加载时已反映的查看记录版本号（按查看时间排序时，返回首页据此刷新）。 */
+    private int loadedViewedRev;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -118,6 +124,21 @@ public class MainActivity extends Activity {
                 goUp();
             }
         });
+        // 长按「上一级」直接回存储根目录（层级很深时少点几下）
+        btnUp.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                File root = FileScanner.root();
+                if (current != null
+                        && !current.getAbsolutePath().equals(root.getAbsolutePath())) {
+                    current = root;
+                    prefs.setLastDir(current.getAbsolutePath());
+                    load(current);
+                    Toast.makeText(MainActivity.this, R.string.at_root, Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
+        });
         btnSettings.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -139,7 +160,7 @@ public class MainActivity extends Activity {
         PrivacyGate.askIfNeeded(this, prefs, new PrivacyGate.OnAgreed() {
             @Override
             public void onAgreed() {
-                refresh();
+                refresh(true);
             }
         });
     }
@@ -150,7 +171,7 @@ public class MainActivity extends Activity {
         // 隐私政策还没确认（首启弹窗还开着）时什么都不做：不申请权限、不列目录。
         // 点「不同意」会直接 finish()；点「同意并继续」由 PrivacyGate 回调 refresh()。
         if (!prefs.privacyAccepted()) return;
-        refresh();
+        refresh(false);
     }
 
     /**
@@ -161,7 +182,7 @@ public class MainActivity extends Activity {
      * 于是用户还没点同意，Android 7–10 就先弹了系统存储权限框（两个框叠在一起），
      * 目录也已经开始读了。隐私政策写的是"点击同意后"，实现必须与它一致。</p>
      */
-    private void refresh() {
+    private void refresh(boolean forceLoad) {
         if (current == null) current = initialDir();
         boolean ok = hasStorageAccess();
         btnGrant.setVisibility(ok ? View.GONE : View.VISIBLE);
@@ -173,7 +194,15 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},
                     REQ_STORAGE_LEGACY);
         }
-        load(current);
+        // v2.10.0：从阅读页/设置页返回时，已加载过且权限状态没变就不再重扫同一目录，
+        // 避免列表跳动、滚动位置被重置；首次进入、授权/撤销、切换目录或排序时照常加载。
+        boolean accessChanged = ok != lastAccessOk;
+        lastAccessOk = ok;
+        // 按查看时间排序时，刚打开过文档（查看记录版本号变化）就要重新排序并刷新「查看于」，
+        // 否则返回首页仍是旧的「尚未查看」（v2.11.2）
+        boolean viewedChanged = prefs.sortMode() == FileScanner.SORT_VIEWED
+                && prefs.viewedRev() != loadedViewedRev;
+        if (forceLoad || !loadedOnce || accessChanged || viewedChanged) load(current);
     }
 
     /**
@@ -194,7 +223,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        load(current);
+        refresh(true);
     }
 
     @Override
@@ -336,11 +365,14 @@ public class MainActivity extends Activity {
         if (!prefs.privacyAccepted()) return;
         final File dir = dirIn == null ? FileScanner.root() : dirIn;
         current = dir;
+        loadedOnce = true;
+        loadedViewedRev = prefs.viewedRev();
         // 每次请求一个序号：onResume 和连续点目录可能同时有多个列举在跑，
         // 回调时只有最后一次请求的结果能上屏（v2.9.9）。
         final int seq = ++loadSeq;
+        final int sortMode = prefs.sortMode();
 
-        pathView.setText(dir.getAbsolutePath());
+        pathView.setText(displayPath(dir));
         String dirName = dir.getName();
         titleView.setText(dirName == null || dirName.length() == 0
                 ? getString(R.string.app_name) : dirName);
@@ -352,7 +384,7 @@ public class MainActivity extends Activity {
         BackgroundLoad.load("dir-list", new BackgroundLoad.Job<DirList>() {
             @Override
             public DirList run() {
-                List<DocItem> found = FileScanner.list(dir);
+                List<DocItem> found = FileScanner.list(dir, sortMode, prefs);
                 boolean readable = dir.listFiles() != null;
                 return new DirList(found, readable);
             }
@@ -397,6 +429,31 @@ public class MainActivity extends Activity {
             emptyGroup.setVisibility(View.GONE);
         }
         countView.setText(getString(R.string.file_count, FileScanner.countDocs(res.items)));
+        // 进入新目录 / 切换排序 / 授权后刷新都回到列表顶部；从阅读页返回不会走这里，位置保留
+        listView.setSelection(0);
+    }
+
+    /** 首页路径显示：存储根目录写成「内部存储」，其下用「内部存储 / Download / …」代替长绝对路径。 */
+    private String displayPath(File dir) {
+        String root = FileScanner.root().getAbsolutePath();
+        String full = dir.getAbsolutePath();
+        if (full.equals(root)) return getString(R.string.storage_root);
+        if (full.startsWith(root + File.separator)) {
+            String rel = full.substring(root.length() + 1);
+            return getString(R.string.storage_root) + " / " + rel.replace(File.separator, " / ");
+        }
+        return full;
+    }
+
+    /** 点一次换一次：名称 → 查看时间 → 导入时间 → 名称。 */
+    private void cycleSort() {
+        int cur = prefs.sortMode();
+        int next = cur == FileScanner.SORT_NAME ? FileScanner.SORT_VIEWED
+                : cur == FileScanner.SORT_VIEWED ? FileScanner.SORT_TIME
+                : FileScanner.SORT_NAME;
+        prefs.setSortMode(next);
+        // 排序状态看分组标题右侧文字即可；不再弹 Toast（连续点会排队刷屏，v2.11.3）
+        load(current);
     }
 
     // ---------- 列表适配器 ----------
@@ -446,6 +503,11 @@ public class MainActivity extends Activity {
     private static String formatDate(long millis) {
         if (millis <= 0) return "";
         return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date(millis));
+    }
+
+    private static String formatDateTime(long millis) {
+        if (millis <= 0) return "";
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(millis));
     }
 
     private static final class Row {
@@ -548,6 +610,29 @@ public class MainActivity extends Activity {
                             .inflate(R.layout.item_header, parent, false);
                 }
                 ((TextView) hv.findViewById(R.id.headerTitle)).setText(row.title);
+                final TextView sort = (TextView) hv.findViewById(R.id.headerSort);
+                // 排序按钮只出现在最上方的第一个分组标题行，和「文档 · N」同一行；
+                // 整行和按钮都可点，避免 12sp 小字点击区太窄点不中（v2.10.2）
+                if (position == 0) {
+                    sort.setVisibility(View.VISIBLE);
+                    int mode = prefs.sortMode();
+                    sort.setText(mode == FileScanner.SORT_VIEWED ? R.string.sort_by_viewed
+                            : mode == FileScanner.SORT_TIME ? R.string.sort_by_time
+                            : R.string.sort_by_name);
+                    View.OnClickListener next = new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            cycleSort();
+                        }
+                    };
+                    sort.setOnClickListener(next);
+                    hv.setOnClickListener(next);
+                    hv.setClickable(true);
+                } else {
+                    sort.setVisibility(View.GONE);
+                    hv.setOnClickListener(null);
+                    hv.setClickable(false);
+                }
                 return hv;
             }
 
@@ -583,7 +668,15 @@ public class MainActivity extends Activity {
                 h.meta.setText(getString(R.string.folder_label));
             } else {
                 h.typeLabel.setText(it.badge());
-                h.meta.setText(formatSize(it.size) + "  ·  " + formatDate(it.modified));
+                if (prefs.sortMode() == FileScanner.SORT_VIEWED) {
+                    long seen = prefs.viewedAt(it.key());
+                    String when = seen > 0
+                            ? getString(R.string.viewed_on, formatDateTime(seen))
+                            : getString(R.string.not_viewed);
+                    h.meta.setText(formatSize(it.size) + "  ·  " + when);
+                } else {
+                    h.meta.setText(formatSize(it.size) + "  ·  " + formatDate(it.modified));
+                }
             }
             return v;
         }

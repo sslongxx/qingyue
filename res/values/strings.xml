@@ -12,6 +12,13 @@
     <string name="folder_label">文件夹</string>
     <string name="group_docs">文档</string>
     <string name="loading">正在载入…</string>
+    <string name="storage_root">内部存储</string>
+    <string name="sort_by_name">名称</string>
+    <string name="sort_by_time">导入时间</string>
+    <string name="sort_by_viewed">查看时间</string>
+    <string name="viewed_on">查看于 %1$s</string>
+    <string name="not_viewed">尚未查看</string>
+    <string name="at_root">已回到存储根目录</string>
 
     <string name="page_of">%1$d / %2$d</string>
     <string name="jump">输入页码</string>
@@ -94,7 +101,7 @@
 
 · 未申请网络权限，开发者无法收集或上传您的任何数据
 · 仅在本地读取您主动打开的文档
-· 仅在本地保存阅读偏好、阅读进度、书签与临时缓存
+· 仅在本地保存阅读偏好、阅读进度、查看时间、书签与临时缓存
 · 无账号、无广告、无统计、无第三方 SDK
 
 您可随时在系统设置中清除应用数据，或卸载本应用。
