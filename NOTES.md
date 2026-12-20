@@ -1432,7 +1432,28 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 10. **条款文本改动要三处同步**：`docs/*.md` 是源，改完跑 `python3 tools/make_docs_pdf.py`
     同时生成 `res/raw/*.txt` 与 `docs/*.pdf`；界面文案（`res/values/strings.xml`）和
     隐私摘要也要同步。涉及本地保存数据的变更，必须在 `docs/privacy-policy.md` 附录 C
-    增删键名并升政策版本号（v1.2 / 用户协议 v1.3 已补 `sortMode`、`seen2:<摘要>`）。
+    增删键名并升政策版本号（v1.3 / 用户协议 v1.4 已补 `sortMode`、`seen2:<摘要>`、
+   `viewedRev`，以及夜间的 `darkMain`、`darkReader`、`followSystem`）。
+11. **夜间模式拆分与跟随系统**：首页/设置（外面）与阅读页各自独立，`Prefs` 用
+    `darkMain` / `darkReader` / `followSystem`，旧 `dark` 只做首次兼容读取、不再写入。
+    `isMainNight(Context)` / `isReaderNight(Context)` 统一处理“跟随系统时看系统深色，
+    否则看各自开关”；设置页只改首页这一路，阅读页按钮只改阅读页这一路，若在跟随系统
+    状态下手动切阅读页则退出跟随并把首页固定为当前系统外观。首页 `onResume` 比较
+    `appliedMainNight`，变了就 `recreate()`；阅读页不重建，视图背景色必须像
+    `ZoomScrollView.backgroundColor()` 那样按 `night` 直接取深浅，不能只靠主题属性。
+    跟随系统依赖 `uiMode` 配置变化：清单里没有声明 `uiMode`，系统切深色会自动重建页面。
+12. **阅读页「更多」小窗不要每次点击都重建**：`showMorePanel()` 原先每次点击都重新 build 行、
+    清空内容并重播淡入+下落动画，连点「更多」时小窗反复闪。现在 `showMorePanel()` 在
+    `morePanelUi.isShowing()` 时直接返回；点击遮罩/正文/其他顶栏按钮/拖动底部滑块时才收起。
+    新增顶栏交互时记得先 `hideMorePanel()`，避免面板挂在新弹窗后面。
+13. **阅读页「更多」只留四字标题 + 默认常亮**：`ReaderMorePanel.Row` 去掉说明副标题字段，
+    行高保持 56dp 触控区；文案统一四个字（页面总览 / 页码跳转 / 增加书签（移除书签）/
+    书签列表 / 适应宽度 / 开启常亮（关闭常亮）/ 锁定倍率（取消锁定）/ 关闭文档）。
+    常亮拆成「设置里的默认值」和「本次阅读的临时状态」：`Prefs.defaultKeepScreenOn()`
+    读 `keepScreenOn`（默认 `false`，隐私政策 v1.4 已同步），打开文档时读入
+    `ReaderActivity.keepScreenOn`，菜单切换只改这个字段并 `applyKeepScreenOn()`，
+    不写回偏好；设置页「默认常亮」开关改的是该偏好。以后不要再到阅读页直接写
+    `keepScreenOn` 偏好，否则单独切一份文档会影响所有文档。
 
 ## 七、改代码时的规矩
 

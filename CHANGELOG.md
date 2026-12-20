@@ -1,4 +1,42 @@
+## v2.11.7 (versionCode 58) — 更多面板精简为四字标题，新增「默认常亮」设置
+
+- 阅读页「更多」面板去掉所有副标题说明，只保留图标 + 四个字标题：页面总览、页码跳转、增加书签（已加时显示「移除书签」）、书签列表、适应宽度、开启常亮（常亮中显示「关闭常亮」）、锁定倍率（锁定时显示「取消锁定」）、关闭文档
+- 屏幕常亮默认改为关闭；设置页新增「默认常亮」开关（默认关），打开任意文档时按它初始化常亮状态，阅读中在「更多」里切换只作用于当前文档、不影响默认值
+- 隐私政策升 v1.4（4.2 第 3 项与附录 C 同步 `keepScreenOn` 语义与默认值 `false`），用户协议升 v1.5（6.1 补充默认常亮）；重新生成内置文本与 PDF
+- 全量编译通过；纯逻辑回归 10 组全过；API 26/28 兼容检查通过；签名未变（`85ba51e8…16ee89f4`）；`aapt2 badging` 读回 `versionCode 58` / `2.11.7`，体积 361 188 字节；本地体验版，未推送 GitHub
+
+## v2.11.6 (versionCode 57) — 阅读页「更多」小窗连点不再闪烁
+
+- `ReaderActivity.showMorePanel()`：面板已显示时直接返回，不再每次点击都重建行、清空并重播淡入/下落动画；点一次后面板一直留在右上角，直到点击遮罩、正文、顶栏其他按钮或拖动底部滑块才收起
+- 点击总览 / 页码胶囊 / 夜间按钮或开始拖动底部滑块前，先收起已打开的「更多」面板
+- 仅界面交互变化，不涉及本地数据、权限或条款；隐私政策 / 用户协议无需改动
+- 全量编译通过；纯逻辑回归 10 组全过；API 26/28 兼容检查通过；签名未变（`85ba51e8…16ee89f4`）；`aapt2 badging` 读回 `versionCode 57` / `2.11.6`，体积 361 192 字节；本地体验版，未推送 GitHub
+
 # 变更记录
+
+## v2.11.5 (versionCode 56) — 修复返回首页/查看时间排序/回上级问题，夜间模式拆分与跟随系统
+
+### 修复
+
+| 项 | 说明 |
+|---|---|
+| 隐私政策附录 C 漏键 | `viewedRev`（查看记录版本号）此前已在 `Prefs.setViewedAt` 写入但未列入本地数据清单；隐私政策升为 v1.3 补上 `viewedRev`，并同步记录夜间模式新增/拆分的键名；用户协议 v1.4 同步 6.1 |
+| 阅读页切夜间后返回首页主题不刷新 | `MainActivity` 启动时记录已应用的首页夜间状态 `appliedMainNight`；`onResume` 发现 `prefs.isMainNight(this)` 与它不一致时 `recreate()` 换主题与状态栏图标，不再出现首页仍是浅色、设置页已是深色 |
+| 查看时间排序返回首页跳回顶部 | `refresh()` 因 `viewedRev` 变化重载时改为 `load(current, true)`；`applyDirList` 记录原首个可见条目的文档键与像素偏移，重排后按 `adapter.indexOfKey()` 找回并 `setSelectionFromTop`，不再无条件 `setSelection(0)`；其他加载（换目录 / 切排序 / 权限变化）仍回顶部 |
+| `goUp()` 路径前缀误判 | 原先 `parent.getAbsolutePath().startsWith(root.getAbsolutePath())` 会把 `/storage/emulated/0xxx` 判成根目录内；改为 `parent.equals(root) || startsWith(root + File.separator)` |
+
+### 夜间模式重构
+
+- 首页/设置页（外面）与阅读页各自独立：`Prefs` 新增 `darkMain`、`darkReader`、`followSystem`；旧全局 `dark` 仅作为升级设备的首次读取兼容值，不再写入
+- 设置页新增「外观」卡片：**跟随系统深色模式**开关 + **夜间模式**开关（仅控制首页与设置页；跟随系统时置灰并显示系统决定的状态）；切换后 `recreate()` 立即应用
+- 阅读页 `ReaderActivity` 启动时用 `isReaderNight(this)` 决定主题，PDF 用 `readerPdfNightMode(this)` 取实际档位（跟随系统/阅读页处于夜间但未选过 PDF 档位时回退到智能反色）；补齐 docx 初始夜间状态；`toggleNight()` 只改阅读页设置，若处于跟随系统则手动切换时退出跟随、首页保持当前系统外观
+- `TxtView` / `DocxView` / `PdfPageView` / `ZoomScrollView` 的背景色按 `night` 直接取深浅，避免 Activity 不重建时只靠主题属性导致夜间背景仍是浅色
+
+### 验证与文档
+
+- 全量编译通过；纯逻辑回归 10 组全过（含此前本地新增的 `FileScannerProbe` 第 10 组）；`api26_compat_check.sh` / `api28_compat_check.sh` 通过
+- 签名证书未变（SHA-256 `85ba51e8…16ee89f4`），可直接覆盖安装；`aapt2 badging` 读回 `versionCode 56` / `2.11.5`，体积 361 191 字节
+- 隐私政策 v1.3、用户协议 v1.4 已由脚本重新生成 `res/raw/*.txt` 与 `docs/*.pdf`；README / CHANGELOG / NOTES 同步；本地体验版，尚未推送 GitHub
 
 ## v2.11.4 (versionCode 55) — 说明文档全面同步（条款措辞、NOTES、RELEASING）
 
