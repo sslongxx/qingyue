@@ -102,6 +102,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private int lastPage;
     private boolean ready;
     private boolean night;
+    /** 当前文档是否保持屏幕常亮：打开时取设置里的「默认常亮」，菜单里可临时切换。 */
+    private boolean keepScreenOn;
 
     public static void open(Context c, Uri uri, File file) {
         Intent i = new Intent(c, ReaderActivity.class);
@@ -117,7 +119,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
-        night = prefs.dark();
+        keepScreenOn = prefs.defaultKeepScreenOn();
+        // 阅读页夜间：跟随系统时看系统；否则看阅读页自己的开关，与首页/设置互不影响（v2.11.5）
+        night = prefs.isReaderNight(this);
         setTheme(night ? R.style.AppTheme_Dark : R.style.AppTheme);
         setContentView(R.layout.activity_reader);
 
@@ -174,6 +178,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
                 quickSeeking = true;
+                if (morePanelUi != null && morePanelUi.isShowing()) hideMorePanel();
             }
 
             @Override
@@ -215,6 +220,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         btnOverview.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (morePanelUi != null && morePanelUi.isShowing()) hideMorePanel();
                 onOverviewButton();
             }
         });
@@ -222,6 +228,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         pageInfoView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (morePanelUi != null && morePanelUi.isShowing()) hideMorePanel();
                 if (pageView.getVisibility() == View.VISIBLE) showJumpDialog();
             }
         });
@@ -245,7 +252,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             }
         });
         // 恢复上次的阅读偏好
-        pageView.setNightMode(prefs.nightMode());
+        pageView.setNightMode(prefs.readerPdfNightMode(this));
+        docxView.setNight(night);
         txtView.setNight(night);
         txtView.setFontSizeSp(prefs.txtFontSize());
         applyNightIcon();
@@ -306,6 +314,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         btnNight.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (morePanelUi != null && morePanelUi.isShowing()) hideMorePanel();
                 toggleNight();
             }
         });
@@ -762,9 +771,17 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void toggleNight() {
+        if (prefs.followSystem()) {
+            // 跟随系统时用户手动切阅读页夜间：退出「跟随系统」，首页保持当前系统外观，
+            // 阅读页再取反（下面按各视图当前实际状态切换）
+            boolean system = prefs.isSystemDark(this);
+            prefs.setFollowSystem(false);
+            prefs.setMainDark(system);
+            prefs.setReaderDark(system);
+        }
         if (txtView.getVisibility() == View.VISIBLE) {
             boolean n = !txtView.isNight();
-            prefs.setDark(n);
+            prefs.setReaderDark(n);
             txtView.setNight(n);
             night = n;
             applyNightIcon();
@@ -773,7 +790,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }
         if (docxView.getVisibility() == View.VISIBLE) {
             boolean n = !docxView.isNight();
-            prefs.setDark(n);
+            prefs.setReaderDark(n);
             docxView.setNight(n);
             night = n;
             applyNightIcon();
@@ -898,6 +915,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     /** 按当前文档类型列出菜单项；视图构建交给 {@link ReaderMorePanel}。 */
     private void showMorePanel() {
         if (morePanel == null) return;
+        // 已经显示时再点「更多」不再重建行、不重播入场动画（否则每点一次闪一下）。
+        // 面板会一直留着，直到点击遮罩、正文或其他按钮。
+        if (morePanelUi.isShowing()) return;
         // 总览盖住整屏时「更多」不该从底下钻出来
         if (overview != null && overview.isOpen()) return;
         List<ReaderMorePanel.Row> rows = new ArrayList<>();
@@ -906,14 +926,14 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
         if (pdf) {
             rows.add(ReaderMorePanel.row(R.drawable.ic_grid, getString(R.string.overview),
-                    "缩略图网格，一眼找到要跳的页", new Runnable() {
+                    new Runnable() {
                         @Override
                         public void run() {
                             openOverview();
                         }
                     }));
             rows.add(ReaderMorePanel.row(R.drawable.ic_jump, getString(R.string.jump),
-                    "输入页码，直接翻到那一页", new Runnable() {
+                    new Runnable() {
                         @Override
                         public void run() {
                             showJumpDialog();
@@ -926,9 +946,6 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             final boolean marked = pageReady && Bookmarks.has(Bookmarks.load(prefs, docKey), curPage);
             rows.add(ReaderMorePanel.row(R.drawable.ic_bookmark,
                     getString(marked ? R.string.bookmark_remove : R.string.bookmark_add),
-                    !pageReady ? getString(R.string.overview_unavailable)
-                            : (marked ? "去掉第 " + (curPage + 1) + " 页的书签"
-                                    : "记下第 " + (curPage + 1) + " 页，可改名"),
                     new Runnable() {
                         @Override
                         public void run() {
@@ -936,7 +953,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
             rows.add(ReaderMorePanel.row(R.drawable.ic_bookmarks, getString(R.string.bookmark_list),
-                    "点一条跳过去，长按删除", new Runnable() {
+                    new Runnable() {
                         @Override
                         public void run() {
                             showBookmarkList();
@@ -944,25 +961,25 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                     }));
             boolean atFitWidth = Math.abs(pageView.currentZoom() - 1f) < 0.01f;
             rows.add(new ReaderMorePanel.Row(R.drawable.ic_fit, getString(R.string.fit_width),
-                    "页面宽度铺满屏幕（倍率回到 100%）", false, atFitWidth, new Runnable() {
+                    false, atFitWidth, new Runnable() {
                 @Override
                 public void run() {
                     pageView.setZoomLevel(1f);
                     prefs.setPdfZoom(docKey, 1f);
                 }
             }));
-            rows.add(ReaderMorePanel.row(R.drawable.ic_keepon, getString(prefs.keepScreenOn()
+            rows.add(ReaderMorePanel.row(R.drawable.ic_keepon, getString(keepScreenOn
                             ? R.string.keep_screen_on_off : R.string.keep_screen_on),
-                    "阅读时不让屏幕自动熄灭", new Runnable() {
+                    new Runnable() {
                         @Override
                         public void run() {
-                            prefs.setKeepScreenOn(!prefs.keepScreenOn());
+                            keepScreenOn = !keepScreenOn;
                             applyKeepScreenOn();
                         }
                     }));
             rows.add(ReaderMorePanel.row(R.drawable.ic_lock, getString(zoomLocked
                             ? R.string.locked_zoom : R.string.lock_zoom),
-                    "固定缩放倍率，防止翻页时误触改大小", new Runnable() {
+                    new Runnable() {
                         @Override
                         public void run() {
                             zoomLocked = !zoomLocked;
@@ -972,7 +989,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         }
         if (docx) {
             rows.add(ReaderMorePanel.row(R.drawable.ic_copy, getString(R.string.copy_all),
-                    "把整篇文字复制到剪贴板", new Runnable() {
+                    new Runnable() {
                         @Override
                         public void run() {
                             copyAllText();
@@ -980,7 +997,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                     }));
         }
         rows.add(new ReaderMorePanel.Row(R.drawable.ic_close, getString(R.string.close_doc),
-                "回到文件列表", true, false, new Runnable() {
+                true, false, new Runnable() {
             @Override
             public void run() {
                 finish();
@@ -1077,7 +1094,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void applyKeepScreenOn() {
-        if (prefs.keepScreenOn()) {
+        if (keepScreenOn) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

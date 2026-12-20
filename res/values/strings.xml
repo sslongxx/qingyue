@@ -21,7 +21,7 @@
     <string name="at_root">已回到存储根目录</string>
 
     <string name="page_of">%1$d / %2$d</string>
-    <string name="jump">输入页码</string>
+    <string name="jump">页码跳转</string>
     <string name="jump_total">/ %1$d</string>
     <string name="jump_action">跳转</string>
     <string name="jump_range_error">请输入 1 – %1$d 之间的页码</string>
@@ -36,8 +36,8 @@
     <!-- v1.7：左上角快捷调节 + 右上角倍率锁定 -->
     <string name="quick_font">字号 %1$d</string>
     <string name="quick_zoom">倍率 %1$d%%</string>
-    <string name="lock_zoom">锁定</string>
-    <string name="locked_zoom">已锁定</string>
+    <string name="lock_zoom">锁定倍率</string>
+    <string name="locked_zoom">取消锁定</string>
     <string name="txt_failed">无法打开这个文本文件：\n%1$s</string>
     <string name="txt_loading">正在载入… %1$d%%</string>
     <string name="txt_end">— 已到末尾 —</string>
@@ -78,13 +78,13 @@
     <string name="more">⋯</string>
     <string name="fit_width">适应宽度</string>
     <string name="fit_page">适应整页</string>
-    <string name="keep_screen_on">阅读时常亮</string>
+    <string name="keep_screen_on">开启常亮</string>
     <string name="keep_screen_on_off">关闭常亮</string>
     <string name="night_dim">暗色</string>
 
     <!-- PDF 书签与内部链接（v2.9） -->
-    <string name="bookmark_add">加书签</string>
-    <string name="bookmark_remove">取消本页书签</string>
+    <string name="bookmark_add">增加书签</string>
+    <string name="bookmark_remove">移除书签</string>
     <string name="bookmark_list">书签列表</string>
     <string name="bookmark_empty">这份文档还没有书签</string>
     <string name="bookmark_name_title">书签名称</string>
@@ -116,6 +116,13 @@
     <string name="settings">设置</string>
     <string name="back">返回</string>
     <string name="user_agreement">用户协议</string>
+    <string name="appearance">外观</string>
+    <string name="default_keep_screen_on">默认常亮</string>
+    <string name="default_keep_screen_on_hint">打开文档时默认保持屏幕常亮</string>
+    <string name="follow_system">跟随系统深色模式</string>
+    <string name="follow_system_hint">系统为深色时，首页与阅读页都使用深色</string>
+    <string name="main_night">夜间模式</string>
+    <string name="main_night_hint">控制首页与设置页；阅读页在右上角单独切换</string>
     <string name="privacy_load_failed">条款文本读取失败。完整内容见开源仓库 docs 目录。</string>
 
     <!-- 所有文件访问权限的说明（v2.9.6） -->

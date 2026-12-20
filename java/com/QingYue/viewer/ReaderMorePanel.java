@@ -25,21 +25,19 @@ import java.util.List;
  */
 final class ReaderMorePanel {
 
-    /** 一行菜单项。 */
+    /** 一行菜单项：只有图标 + 四个字标题（v2.11.7 起去掉说明文字）。 */
     static final class Row {
         final int icon;
         final String label;
-        final String hint;
         /** 危险操作（关闭文档）用红色。 */
         final boolean danger;
         /** 当前生效的选项（适应宽度在 100% 时）用强调色标出。 */
         final boolean active;
         final Runnable action;
 
-        Row(int icon, String label, String hint, boolean danger, boolean active, Runnable action) {
+        Row(int icon, String label, boolean danger, boolean active, Runnable action) {
             this.icon = icon;
             this.label = label;
-            this.hint = hint;
             this.danger = danger;
             this.active = active;
             this.action = action;
@@ -126,25 +124,12 @@ final class ReaderMorePanel {
 
         TextView title = new TextView(host);
         title.setText(item.label);
-        title.setTextSize(14f);
+        title.setTextSize(14.5f);
         title.setIncludeFontPadding(false);
         title.setTextColor(item.danger ? DANGER
                 : (item.active ? accent
                         : ThemeColors.resolve(host, android.R.attr.textColorPrimary, 0xFF1B1F26)));
         texts.addView(title);
-
-        if (item.hint != null && item.hint.length() > 0) {
-            TextView sub = new TextView(host);
-            sub.setText(item.hint);
-            sub.setTextSize(11.5f);
-            sub.setIncludeFontPadding(false);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.topMargin = (int) (3 * d);
-            sub.setLayoutParams(slp);
-            sub.setTextColor(ThemeColors.resolve(host, android.R.attr.textColorSecondary, 0xFF7A8394));
-            texts.addView(sub);
-        }
 
         row.addView(icon);
         row.addView(texts);
@@ -158,8 +143,8 @@ final class ReaderMorePanel {
         content.addView(row);
     }
 
-    /** 让调用方少写点样板：直接收 (icon, label, hint, action)。 */
-    static Row row(int icon, String label, String hint, Runnable action) {
-        return new Row(icon, label, hint, false, false, action);
+    /** 让调用方少写点样板：直接收 (icon, label, action)。 */
+    static Row row(int icon, String label, Runnable action) {
+        return new Row(icon, label, false, false, action);
     }
 }

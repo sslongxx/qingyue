@@ -232,7 +232,7 @@ public class TxtView extends ZoomScrollView {
 
     @Override
     protected int backgroundColor() {
-        return themeColor(R.attr.pageBg, night ? 0xFF0F1216 : 0xFFF2F6FC);
+        return night ? 0xFF0F1216 : themeColor(R.attr.pageBg, 0xFFF2F6FC);
     }
 
     @Override

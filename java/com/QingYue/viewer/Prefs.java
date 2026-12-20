@@ -2,6 +2,7 @@ package com.QingYue.viewer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 
 /** 极简本地设置：夜间模式、上次目录、每份文档的阅读位置。全部仅存本机。 */
 public final class Prefs {
@@ -13,29 +14,94 @@ public final class Prefs {
         sp = c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
-    public boolean dark() {
+    // ---------- 夜间模式（v2.11.5 拆分：首页/设置 与 阅读页 各自独立） ----------
+
+    /** 是否跟随系统深色模式（默认关）。 */
+    public boolean followSystem() {
+        return sp.getBoolean("followSystem", false);
+    }
+
+    public void setFollowSystem(boolean on) {
+        sp.edit().putBoolean("followSystem", on).apply();
+    }
+
+    /**
+     * 首页 / 设置页的夜间开关（不跟随时生效）。
+     * 旧版本只有一个全局 {@code dark}，升级后第一次读取时沿用它，避免更新后外观突变。
+     */
+    public boolean mainDark() {
+        if (sp.contains("darkMain")) return sp.getBoolean("darkMain", false);
         return sp.getBoolean("dark", false);
     }
 
-    public void setDark(boolean dark) {
-        sp.edit().putBoolean("dark", dark).apply();
+    public void setMainDark(boolean dark) {
+        sp.edit().putBoolean("darkMain", dark).apply();
     }
 
-    /** 夜间模式：0 日间 / 1 智能反色 / 2 暗色。 */
+    /** 阅读页的夜间开关（不跟随时生效），与首页 / 设置互不影响。 */
+    public boolean readerDark() {
+        if (sp.contains("darkReader")) return sp.getBoolean("darkReader", false);
+        return sp.getBoolean("dark", false);
+    }
+
+    public void setReaderDark(boolean dark) {
+        sp.edit().putBoolean("darkReader", dark).apply();
+    }
+
+    /** 系统当前是否处于深色模式。 */
+    public boolean isSystemDark(Context c) {
+        if (c == null) return false;
+        return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** 首页 / 设置页实际是否用深色主题：跟随系统时只看系统，否则看首页自己的开关。 */
+    public boolean isMainNight(Context c) {
+        return followSystem() ? isSystemDark(c) : mainDark();
+    }
+
+    /** 阅读页实际是否用深色主题：跟随系统时只看系统，否则看阅读页自己的开关。 */
+    public boolean isReaderNight(Context c) {
+        return followSystem() ? isSystemDark(c) : readerDark();
+    }
+
+    /** 阅读页 PDF 夜间档位：0 日间 / 1 智能反色 / 2 暗色。 */
     public int nightMode() {
         return sp.getInt("nightMode", 0);
     }
 
     public void setNightMode(int mode) {
-        sp.edit().putInt("nightMode", mode).putBoolean("dark", mode != 0).apply();
+        // 同步阅读页的夜间开关；不再写入旧的全局 dark，免得反过来影响首页
+        sp.edit().putInt("nightMode", mode).putBoolean("darkReader", mode != PdfPageView.NIGHT_OFF).apply();
     }
 
-    /** 阅读时屏幕常亮（默认开）。 */
-    public boolean keepScreenOn() {
-        return sp.getBoolean("keepScreenOn", true);
+    /**
+     * 阅读页 PDF 实际使用的档位。
+     * 跟随系统且系统为深色时默认用「智能反色」（若之前存过档位则沿用）；
+     * 手动模式下若阅读页处于夜间但 PDF 没单独选过档位，也回退到「智能反色」；
+     * 其余情况返回 OFF（或已选档位）。
+     */
+    public int readerPdfNightMode(Context c) {
+        boolean dark;
+        if (followSystem()) {
+            dark = isSystemDark(c);
+        } else {
+            dark = readerDark();
+        }
+        if (!dark) return PdfPageView.NIGHT_OFF;
+        int m = nightMode();
+        return m != PdfPageView.NIGHT_OFF ? m : PdfPageView.NIGHT_INVERT;
     }
 
-    public void setKeepScreenOn(boolean on) {
+    /**
+     * 打开文档时是否默认保持屏幕常亮（默认关，v2.11.7 起）。
+     * 阅读中的「更多」可临时切换当前文档，不影响这里的默认值。
+     */
+    public boolean defaultKeepScreenOn() {
+        return sp.getBoolean("keepScreenOn", false);
+    }
+
+    public void setDefaultKeepScreenOn(boolean on) {
         sp.edit().putBoolean("keepScreenOn", on).apply();
     }
 

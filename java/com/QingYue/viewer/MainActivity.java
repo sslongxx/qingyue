@@ -58,12 +58,15 @@ public class MainActivity extends Activity {
     private boolean lastAccessOk;
     /** 上次加载时已反映的查看记录版本号（按查看时间排序时，返回首页据此刷新）。 */
     private int loadedViewedRev;
+    /** 本次加载创建时实际应用的主题是否为深色；返回首页时据此判断要不要重建换主题。 */
+    private boolean appliedMainNight;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
-        setTheme(prefs.dark() ? R.style.AppTheme_Dark : R.style.AppTheme);
+        appliedMainNight = prefs.isMainNight(this);
+        setTheme(appliedMainNight ? R.style.AppTheme_Dark : R.style.AppTheme);
         setContentView(R.layout.activity_main);
 
         titleView = (TextView) findViewById(R.id.title);
@@ -100,7 +103,7 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        SystemBars.lightIcons(this, !prefs.dark());
+        SystemBars.lightIcons(this, !appliedMainNight);
 
         adapter = new Adapter();
         listView.setAdapter(adapter);
@@ -171,6 +174,12 @@ public class MainActivity extends Activity {
         // 隐私政策还没确认（首启弹窗还开着）时什么都不做：不申请权限、不列目录。
         // 点「不同意」会直接 finish()；点「同意并继续」由 PrivacyGate 回调 refresh()。
         if (!prefs.privacyAccepted()) return;
+        // 在设置页改了首页夜间开关 / 跟随系统后返回：主题变了就重建首页，
+        // 让 setTheme、取色与状态栏图标一起更新（v2.11.5）
+        if (prefs.isMainNight(this) != appliedMainNight) {
+            recreate();
+            return;
+        }
         refresh(false);
     }
 
@@ -202,7 +211,12 @@ public class MainActivity extends Activity {
         // 否则返回首页仍是旧的「尚未查看」（v2.11.2）
         boolean viewedChanged = prefs.sortMode() == FileScanner.SORT_VIEWED
                 && prefs.viewedRev() != loadedViewedRev;
-        if (forceLoad || !loadedOnce || accessChanged || viewedChanged) load(current);
+        if (forceLoad || !loadedOnce || accessChanged) {
+            load(current);
+        } else if (viewedChanged) {
+            // 只是查看时间变化导致的重新排序：保留原来的滚动位置（v2.11.5）
+            load(current, true);
+        }
     }
 
     /**
@@ -339,7 +353,10 @@ public class MainActivity extends Activity {
             current = root;
         } else {
             File parent = current.getParentFile();
-            if (parent != null && parent.getAbsolutePath().startsWith(root.getAbsolutePath())) {
+            // 不能用裸 startsWith：/storage/emulated/0xxx 也会被误判成在根目录内
+            String rootPath = root.getAbsolutePath();
+            if (parent != null && (parent.equals(root)
+                    || parent.getAbsolutePath().startsWith(rootPath + File.separator))) {
                 current = parent;
             } else {
                 current = root;
@@ -361,6 +378,10 @@ public class MainActivity extends Activity {
     }
 
     private void load(final File dirIn) {
+        load(dirIn, false);
+    }
+
+    private void load(final File dirIn, final boolean keepScroll) {
         // 兜底：隐私政策没确认过就不读存储（正常路径在 onResume / refresh 已经拦过）
         if (!prefs.privacyAccepted()) return;
         final File dir = dirIn == null ? FileScanner.root() : dirIn;
@@ -392,13 +413,13 @@ public class MainActivity extends Activity {
             @Override
             public void run(DirList res) {
                 if (seq != loadSeq || !prefs.privacyAccepted()) return;
-                applyDirList(res);
+                applyDirList(res, keepScroll);
             }
         }, new BackgroundLoad.Done<Exception>() {
             @Override
             public void run(Exception e) {
                 if (seq != loadSeq || !prefs.privacyAccepted()) return;
-                applyDirList(new DirList(new ArrayList<DocItem>(), false));
+                applyDirList(new DirList(new ArrayList<DocItem>(), false), keepScroll);
             }
         }, new BackgroundLoad.Poster() {
             @Override
@@ -414,7 +435,19 @@ public class MainActivity extends Activity {
     }
 
     /** 把后台列举结果刷到列表和空状态（已在主线程、且请求序号有效）。 */
-    private void applyDirList(DirList res) {
+    private void applyDirList(DirList res, boolean keepScroll) {
+        // 保留滚动位置时记录当前首个可见条目（按文档键定位，查看时间排序重排后仍能找回它）
+        int firstPos = 0;
+        int topOffset = 0;
+        String anchorKey = null;
+        if (keepScroll && listView.getChildCount() > 0) {
+            firstPos = listView.getFirstVisiblePosition();
+            View firstChild = listView.getChildAt(0);
+            topOffset = firstChild == null ? 0
+                    : firstChild.getTop() - listView.getPaddingTop();
+            DocItem anchor = adapter.itemAt(firstPos);
+            if (anchor != null) anchorKey = anchor.key();
+        }
         items.clear();
         items.addAll(res.items);
         adapter.setItems(res.items);
@@ -429,8 +462,15 @@ public class MainActivity extends Activity {
             emptyGroup.setVisibility(View.GONE);
         }
         countView.setText(getString(R.string.file_count, FileScanner.countDocs(res.items)));
-        // 进入新目录 / 切换排序 / 授权后刷新都回到列表顶部；从阅读页返回不会走这里，位置保留
-        listView.setSelection(0);
+        // 进入新目录 / 切换排序 / 授权后刷新回到列表顶部；
+        // 仅因查看时间变化而重排时保留原来的首个可见条目与像素偏移（v2.11.5）
+        if (keepScroll) {
+            int pos = anchorKey == null ? firstPos : adapter.indexOfKey(anchorKey);
+            if (pos < 0) pos = firstPos;
+            listView.setSelectionFromTop(pos, topOffset);
+        } else {
+            listView.setSelection(0);
+        }
     }
 
     /** 首页路径显示：存储根目录写成「内部存储」，其下用「内部存储 / Download / …」代替长绝对路径。 */
@@ -564,6 +604,16 @@ public class MainActivity extends Activity {
         DocItem itemAt(int position) {
             if (position < 0 || position >= rows.size()) return null;
             return rows.get(position).item;
+        }
+
+        /** 按文档键找回重排后的显示位置；找不到返回 -1。 */
+        int indexOfKey(String key) {
+            if (key == null) return -1;
+            for (int i = 0; i < rows.size(); i++) {
+                DocItem it = rows.get(i).item;
+                if (it != null && key.equals(it.key())) return i;
+            }
+            return -1;
         }
 
         @Override

@@ -135,7 +135,7 @@ public abstract class ZoomScrollView extends View {
     }
 
     protected int backgroundColor() {
-        return themeColor(R.attr.pageBg, night ? 0xFF0F1216 : 0xFFF2F6FC);
+        return night ? 0xFF0F1216 : themeColor(R.attr.pageBg, 0xFFF2F6FC);
     }
 
     /** 取当前主题里的颜色（实现见 {@link ThemeColors}）。 */
