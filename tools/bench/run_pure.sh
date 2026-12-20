@@ -4,7 +4,7 @@
 #
 #   bash tools/bench/run_pure.sh [样本目录]
 #
-# 包含七组，全部只要 JDK（DocTypesProbe 用到 android.jar 里的 Uri 常量）：
+# 包含十组，全部只要 JDK（DocTypesProbe 用到 android.jar 里的 Uri 常量）：
 #   1. EpubTextDiffProbe 旧 htmlToText（钉在探针里）vs 当前实现，逐字节比对；
 #   2. TxtDecodeProbe    复用解码器 vs new String，逐块比对 + 报耗时；
 #   3. ImageScaleProbe   图片下采样倍数的边界与溢出；
@@ -14,7 +14,8 @@
 #   7. KeysProbe         文档键摘要：稳定性、定长、10 万条无碰撞；
 #   8. PdfParseProbe     PDF 对象解析 + 链接提取：xref 表 / xref stream / 对象流 /
 #                        CropBox 偏移 / Rotate 旋转 / 坏文件降级；
-#   9. BookmarkProbe     书签编解码：分隔符注入、坏行跳过、去重排序、超长截断。
+#   9. BookmarkProbe     书签编解码：分隔符注入、坏行跳过、去重排序、超长截断；
+#  10. FileScannerProbe  首页目录列举与排序：过滤、目录优先、名称/时间降序、空边界。
 # 各项都输出 *_RESULT=OK 才算过；任何一项失败，脚本以非 0 退出。
 set -uo pipefail
 
@@ -46,6 +47,7 @@ find "$WORK/classes" -name '*.class' -delete
   "$HERE/tools/probe/KeysProbe.java" \
   "$HERE/tools/probe/PdfParseProbe.java" \
   "$HERE/tools/probe/BookmarkProbe.java" \
+  "$HERE/tools/probe/FileScannerProbe.java" \
   "$HERE/java/com/QingYue/viewer/EpubLoader.java" \
   "$HERE/java/com/QingYue/viewer/TxtEncoding.java" \
   "$HERE/java/com/QingYue/viewer/ImageScale.java" \
@@ -56,7 +58,8 @@ find "$WORK/classes" -name '*.class' -delete
   "$HERE/java/com/QingYue/viewer/Keys.java" \
   "$HERE/java/com/QingYue/viewer/PdfObjects.java" \
   "$HERE/java/com/QingYue/viewer/PdfLinks.java" \
-  "$HERE/java/com/QingYue/viewer/Bookmarks.java"
+  "$HERE/java/com/QingYue/viewer/Bookmarks.java" \
+  "$HERE/java/com/QingYue/viewer/FileScanner.java"
 
 rc=0
 
@@ -80,5 +83,6 @@ run "zip 路径查找"           ZipPathsProbe
 run "文档键摘要"             KeysProbe
 run "PDF 对象与链接解析"     PdfParseProbe      "$SAMPLES"
 run "书签编解码"             BookmarkProbe
+run "首页目录列举与排序"     FileScannerProbe
 
 exit $rc
