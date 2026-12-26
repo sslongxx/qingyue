@@ -482,6 +482,30 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 });
     }
 
+    /**
+     * 把外部 Uri 复制到缓存文件，完成后再回主线程交给 onDone（失败/异常时传 null）。
+     *
+     * <p>v2.11.8：以前 openTxtUri / openUri / openPptxUri / openEpubUri / openDocxUri
+     * 都在 onCreate 的主线程里同步复制。TXT/DOCX/EPUB/PPTX 从系统「打开方式」进来时
+     * 必然走完整复制，大文件或云盘 provider 会把界面卡住甚至 ANR。现在交给
+     * BackgroundLoad 的后台线程 + 页面存活判断；缓存名与「写 .part 再 rename」的
+     * 语义保持不变（见 IncomingFiles）。</p>
+     */
+    private void copyIncoming(final Uri uri, final String cacheName,
+                              final BackgroundLoad.Done<File> onDone) {
+        loadInBackground("incoming-" + cacheName, new BackgroundLoad.Job<File>() {
+            @Override
+            public File run() {
+                return IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, cacheName);
+            }
+        }, onDone, new BackgroundLoad.Done<Exception>() {
+            @Override
+            public void run(Exception e) {
+                onDone.run(null);
+            }
+        });
+    }
+
     // ------------------------------------------------------------ 左上角快捷条 / 倍率锁定（v1.7）
 
     /**
@@ -539,13 +563,17 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void openTxtUri(Uri uri) {
-        // 复制到缓存统一走 IncomingFiles（含资源关闭），这里只关心打开与失败提示
-        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.txt");
-        if (tmp == null) {
-            showUnsupported(getString(R.string.forbidden));
-            return;
-        }
-        openTxt(tmp);
+        // 复制到缓存统一走 IncomingFiles（含资源关闭），v2.11.8 起在后台线程完成
+        copyIncoming(uri, "incoming.txt", new BackgroundLoad.Done<File>() {
+            @Override
+            public void run(File tmp) {
+                if (tmp == null) {
+                    showUnsupported(getString(R.string.forbidden));
+                    return;
+                }
+                openTxt(tmp);
+            }
+        });
     }
 
     /**
@@ -562,12 +590,16 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             if (p != null) p.close();
         } catch (Exception ignored) {
         }
-        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.pdf");
-        if (tmp == null) {
-            showUnsupported(getString(R.string.forbidden));
-            return;
-        }
-        pageView.openFile(tmp);
+        copyIncoming(uri, "incoming.pdf", new BackgroundLoad.Done<File>() {
+            @Override
+            public void run(File tmp) {
+                if (tmp == null) {
+                    showUnsupported(getString(R.string.forbidden));
+                    return;
+                }
+                pageView.openFile(tmp);
+            }
+        });
     }
 
     private String queryDisplayName(Uri uri) {
@@ -834,12 +866,16 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void openPptxUri(Uri uri) {
-        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.pptx");
-        if (tmp == null) {
-            docxView.setError(getString(R.string.forbidden));
-            return;
-        }
-        openPptx(tmp);
+        copyIncoming(uri, "incoming.pptx", new BackgroundLoad.Done<File>() {
+            @Override
+            public void run(File tmp) {
+                if (tmp == null) {
+                    docxView.setError(getString(R.string.forbidden));
+                    return;
+                }
+                openPptx(tmp);
+            }
+        });
     }
 
     // ------------------------------------------------------------ EPUB（v1.9）
@@ -876,12 +912,16 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void openEpubUri(Uri uri) {
-        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.epub");
-        if (tmp == null) {
-            showUnsupported(getString(R.string.forbidden));
-            return;
-        }
-        openEpub(tmp);
+        copyIncoming(uri, "incoming.epub", new BackgroundLoad.Done<File>() {
+            @Override
+            public void run(File tmp) {
+                if (tmp == null) {
+                    showUnsupported(getString(R.string.forbidden));
+                    return;
+                }
+                openEpub(tmp);
+            }
+        });
     }
 
     private void showToc() {
@@ -1192,12 +1232,16 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     }
 
     private void openDocxUri(Uri uri) {
-        File tmp = IncomingFiles.copyToCache(getContentResolver(), getCacheDir(), uri, "incoming.docx");
-        if (tmp == null) {
-            docxView.setError(getString(R.string.forbidden));
-            return;
-        }
-        openDocx(tmp);
+        copyIncoming(uri, "incoming.docx", new BackgroundLoad.Done<File>() {
+            @Override
+            public void run(File tmp) {
+                if (tmp == null) {
+                    docxView.setError(getString(R.string.forbidden));
+                    return;
+                }
+                openDocx(tmp);
+            }
+        });
     }
 
     private void updatePageInfo(int page0, int count) {

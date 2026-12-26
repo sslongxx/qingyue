@@ -9,6 +9,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * 「系统打开方式 / 分享 / SAF 文件选择器」送进来的 {@code content://} URI 的接收工具。
@@ -24,29 +26,72 @@ import java.io.OutputStream;
  */
 public final class IncomingFiles {
 
+    /**
+     * 同一个 cacheName 的最新复制代次（v2.11.8）。
+     *
+     * <p>复制移到后台后，旧页面的任务可能晚于新页面完成。如果都直接写同名 .part，
+     * 两个任务会互相破坏；如果晚完成的旧任务直接改名，还会用旧内容覆盖新文件。
+     * 每个任务写自己的唯一临时文件，只有代次仍是最新的那个才允许改名。</p>
+     *
+     * <p>所有访问都在 {@link #COPY_STATE_LOCK} 下；cacheName 只有 incoming.* 等少量固定值。</p>
+     */
+    private static final Object COPY_STATE_LOCK = new Object();
+    private static final Map<String, Long> LATEST_COPY = new HashMap<String, Long>();
+    private static long nextCopyGen;
+
     private IncomingFiles() {
     }
 
     /**
      * 把 URI 指向的内容复制到 {@code cacheDir/cacheName}，返回可随机读取的本地文件。
      *
-     * @return 成功返回目标文件；URI 为空、流打不开或复制中途失败都返回 {@code null}。
+     * <p>v2.11.8 起同一 cacheName 可以同时有多个后台复制任务：每个任务先写
+     * {@code cacheName.<代次>.tmp}，只有最后开始的那个能把它改名为目标文件；旧任务
+     * 晚完成时丢弃自己的临时文件，不会用旧内容覆盖新文件。</p>
+     *
+     * @return 成功返回目标文件；URI 为空、流打不开、复制中途失败，或已有更新的同名复制
+     *         开始都返回 {@code null}。
      */
     public static File copyToCache(ContentResolver cr, File cacheDir, Uri uri, String cacheName) {
         if (cr == null || cacheDir == null || uri == null || cacheName == null) return null;
+        final long gen;
+        synchronized (COPY_STATE_LOCK) {
+            gen = ++nextCopyGen;
+            LATEST_COPY.put(cacheName, gen);
+        }
         InputStream in = null;
+        File work = null;
         try {
             in = cr.openInputStream(uri);
             if (in == null) return null;
-            File tmp = new File(cacheDir, cacheName);
+            final File target = new File(cacheDir, cacheName);
+            // 每个任务写自己的临时文件，避免两个后台复制同时打开同一个 .part
+            work = new File(cacheDir, cacheName + "." + gen + ".tmp");
             // 注意：输入流由本方法的 finally 统一关闭，输出流在 streamToFile 内关闭。
-            if (!streamToFile(in, tmp)) {
+            if (!streamToFile(in, work)) {
                 // 写了一半的文件不要留在缓存里：既占空间，又可能被下次同名复制误当成完整文件
-                deleteQuietly(tmp);
+                deleteQuietly(work);
                 return null;
             }
-            return tmp;
+            synchronized (COPY_STATE_LOCK) {
+                Long latest = LATEST_COPY.get(cacheName);
+                if (latest == null || latest.longValue() != gen) {
+                    // 已经有更新的复制开始：旧任务晚完成也不能覆盖它
+                    deleteQuietly(work);
+                    return null;
+                }
+                if (!work.renameTo(target)) {
+                    // 目标存在且文件系统不支持覆盖改名时，退回删除再改名（与 streamToFile 一致）
+                    deleteQuietly(target);
+                    if (!work.renameTo(target)) {
+                        deleteQuietly(work);
+                        return null;
+                    }
+                }
+            }
+            return target;
         } catch (Exception e) {
+            if (work != null) deleteQuietly(work);
             return null;
         } finally {
             closeQuietly(in);

@@ -268,11 +268,11 @@ public abstract class ZoomScrollView extends View {
         float oldZoom = zoom;
         newZoom = clamp(newZoom, MIN_ZOOM, MAX_ZOOM);
         if (newZoom == oldZoom) return;
-        float cY = (scrollY + focusY) / oldZoom;
-        float cX = (scrollX + focusX) / oldZoom;
+        float cY = contentYAt(focusY);
+        float cX = contentXAt(focusX);
         zoom = newZoom;
         scrollY = cY * zoom - focusY;
-        scrollX = cX * zoom - focusX;
+        scrollX = ZoomGeometry.scrollXKeepingFocus(cX, zoom, focusX);
         clampScroll();
         onScaleChanged();
         onScrollChanged();
@@ -408,6 +408,15 @@ public abstract class ZoomScrollView extends View {
 
     // ------------------------------------------------------------ 绘制
 
+    /** 屏幕坐标 → 内容坐标（与 onDraw 的 translate/scale 共用 ZoomGeometry）。 */
+    private float contentXAt(float viewX) {
+        return ZoomGeometry.contentX(viewX, viewW, contentWidthZ1(), zoom, scrollX);
+    }
+
+    private float contentYAt(float viewY) {
+        return ZoomGeometry.contentY(viewY, zoom, scrollY);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         canvas.drawColor(backgroundColor());
@@ -417,8 +426,7 @@ public abstract class ZoomScrollView extends View {
             return;
         }
         float z = zoom;
-        float contentW = contentWidthZ1() * z;
-        float originX = contentW <= viewW ? (viewW - contentW) / 2f : -scrollX;
+        float originX = ZoomGeometry.originX(viewW, contentWidthZ1(), z, scrollX);
         canvas.save();
         canvas.translate(originX, -scrollY);
         canvas.scale(z, z);
@@ -510,8 +518,8 @@ public abstract class ZoomScrollView extends View {
 
         @Override
         public boolean onSingleTapUp(MotionEvent e) {
-            float cx = (scrollX + e.getX()) / zoom;
-            float cy = (scrollY + e.getY()) / zoom;
+            float cx = contentXAt(e.getX());
+            float cy = contentYAt(e.getY());
             if (onContentTap(cx, cy)) return true;
             if (listener != null) listener.onTap();
             return true;
@@ -519,8 +527,8 @@ public abstract class ZoomScrollView extends View {
 
         @Override
         public void onLongPress(MotionEvent e) {
-            float cx = (scrollX + e.getX()) / zoom;
-            float cy = (scrollY + e.getY()) / zoom;
+            float cx = contentXAt(e.getX());
+            float cy = contentYAt(e.getY());
             onContentLongPress(cx, cy);
         }
     }
@@ -539,11 +547,11 @@ public abstract class ZoomScrollView extends View {
             if (newZoom != oldZoom) {
                 float focusX = d.getFocusX();
                 float focusY = d.getFocusY();
-                float cY = (scrollY + focusY) / oldZoom;
-                float cX = (scrollX + focusX) / oldZoom;
+                float cY = contentYAt(focusY);
+                float cX = contentXAt(focusX);
                 zoom = newZoom;
                 scrollY = cY * zoom - focusY;
-                scrollX = cX * zoom - focusX;
+                scrollX = ZoomGeometry.scrollXKeepingFocus(cX, zoom, focusX);
                 clampScroll();
                 onScaleChanged();
                 notifyProgress();
