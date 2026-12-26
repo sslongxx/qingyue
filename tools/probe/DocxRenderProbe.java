@@ -61,7 +61,7 @@ public final class DocxRenderProbe {
         long t3 = System.currentTimeMillis();
 
         float total = v.totalContentHeight();
-        say("LAYOUT_MS=" + (t2 - t2) + " totalContentHeight=" + (int) total + "px  viewport=" + width + "x" + height);
+        say("LAYOUT_MS=" + (t3 - t2) + " totalContentHeight=" + (int) total + "px  viewport=" + width + "x" + height);
 
         float maxScroll = Math.max(0f, total - height);
         for (int i = 0; i < slices; i++) {
