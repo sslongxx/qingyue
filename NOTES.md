@@ -1539,6 +1539,7 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
     | `KeysProbe` | 改阅读位置键或缓存文件名 | 稳定性、定长、`Aa`/`BB` 不撞、10 万条无碰撞（v2.8.4） |
     | `PdfParseProbe` | 改 PDF 解析或链接坐标 | xref 表 / xref 流 / 对象流 / CropBox / Rotate / 坏文件，41 项（v2.9） |
     | `BookmarkProbe` | 改书签格式 | 往返、分隔符注入、坏行、去重排序，20 项（v2.9） |
+    | `ZoomGeometryProbe` | 改缩放/点击坐标换算（`ZoomGeometry`） | 缩小状态居中、焦点锚点、PDF 链接归一化（v2.11.8） |
 
     最省事的是直接跑回归脚本（会自己编译并跑上面全部纯逻辑探针）：
 
@@ -1579,6 +1580,30 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 
     已经推上去的大提交**不要重写**（force push 会让别人本地历史分叉）。
     下次动到某个文件时顺手单独提交一次，那一行自然就纠正了。
+
+## 六点二十七、v2.11.8：缩小状态坐标换算与外部文件后台复制
+
+1. **缩小状态的水平居中**：`ZoomScrollView.onDraw` 在内容比视口窄时把内容水平居中
+   （`originX = (viewW - contentW) / 2`），比视口宽时才用 `originX = -scrollX`。
+   v2.11.7 及以前的 `setZoom` / `onScale` / `onSingleTapUp` / `onLongPress` 都用
+   `(scrollX + viewX) / zoom` 反算内容坐标，漏了居中偏移。结果 50% 时点页面中心会算成
+   内容最右端（PDF 链接归一化 x 算成 1.015），捏合/双击从 50% 到 250% 时 `scrollX`
+   被算成 1620（应为 810），画面横向跳半屏。现在统一走 `ZoomGeometry`
+   （`originX` / `contentX` / `contentY` / `scrollXKeepingFocus`），并加
+   `ZoomGeometryProbe` 第 11 组回归。以后改 `onDraw` 的平移/缩放，必须同步检查所有
+   屏幕→内容坐标的反算。
+2. **外部 Uri 复制离开主线程**：`ReaderActivity` 的五个 `open*Uri` 以前都在 `onCreate`
+   里同步 `IncomingFiles.copyToCache`（TXT/DOCX/EPUB/PPTX 必走，PDF 在 fd 拿不到时走），
+   大文件或慢 provider 会卡住打开页。v2.11.8 起统一经 `copyIncoming()` → `BackgroundLoad`
+   在后台复制，回调仍由页面存活判断保护；成功后才打开视图，期间保留原有载入提示。
+   缓存名（`incoming.*`）不变；同一 cacheName 的复制带代次，每个任务先写
+   `cacheName.<代次>.tmp`，只有最新代次能改名成目标文件，旧任务晚完成时丢弃自己的
+   临时文件，避免旧内容覆盖新打开的文件。
+3. **探针自身**：`DocxRenderProbe` 的 `LAYOUT_MS` 原来写的是 `t2 - t2`，永远是 0，
+   改为 `t3 - t2`。
+4. **验证边界**：本环境（无 window 服务）仍跑不了实例化 View 的探针（坑 39）；
+   缩放只验证了纯函数，外部 URI 复制只过了编译。真机需分别试：低于 100% 的捏合/双击/
+   链接点击，以及各格式从「打开方式」进入。
 
 ## 八、还欠着的债
 
