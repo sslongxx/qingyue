@@ -33,6 +33,7 @@ public class TxtView extends ZoomScrollView {
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint searchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final int pad;
     private final int topPadBase;
@@ -52,6 +53,11 @@ public class TxtView extends ZoomScrollView {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private TxtListener listener;
     private boolean closed;
+
+    /** 全文搜索状态（v2.12.0）：命中在解码字符流里的绝对偏移。 */
+    private String searchQuery = "";
+    private int[] searchStarts = new int[0];
+    private int activeSearch = -1;
 
     public TxtView(Context c) {
         this(c, null);
@@ -86,12 +92,60 @@ public class TxtView extends ZoomScrollView {
         return fontSp;
     }
 
-    /** 跳到某个字符偏移所在的行（EPUB 目录跳章用）。 */
+    /** 跳到某个字符偏移所在的行（EPUB 目录跳章 / TXT 章节目录用）。 */
     public void jumpToCharOffset(int charOffset) {
         if (!ready || doc == null) return;
         int line = doc.lineAtChar(Math.max(0, charOffset));
         float contentY = topPadBase + topInset + line * lineHeight;
         scrollToY(contentY * zoom);
+    }
+
+    /** 当前视口顶部附近的字符偏移（章节目录高亮当前章用）。 */
+    public int currentCharOffset() {
+        if (!ready || doc == null) return 0;
+        float y = scrollY / zoom - topPadBase - topInset;
+        int line = (int) (y / Math.max(1f, lineHeight));
+        if (line < 0) line = 0;
+        if (line >= doc.lineCount()) line = doc.lineCount() - 1;
+        return doc.lineStartChar(line);
+    }
+
+    /** 当前排版对应的文档快照（后台搜索 / 章节识别用）。 */
+    TxtDocument documentNow() {
+        return doc;
+    }
+
+    /** 设置搜索命中并高亮（偏移为解码字符流里的绝对偏移）。 */
+    public void setSearch(String query, int[] starts, int active) {
+        searchQuery = query == null ? "" : query;
+        searchStarts = starts == null ? new int[0] : starts;
+        activeSearch = active;
+        invalidate();
+    }
+
+    public void setActiveSearchMatch(int index) {
+        if (searchStarts == null || searchStarts.length == 0) return;
+        if (index < 0) index = 0;
+        if (index >= searchStarts.length) index = searchStarts.length - 1;
+        activeSearch = index;
+        scrollToSearchMatch(index);
+        invalidate();
+    }
+
+    public void clearSearch() {
+        if (searchStarts.length == 0 && searchQuery.length() == 0) return;
+        searchQuery = "";
+        searchStarts = new int[0];
+        activeSearch = -1;
+        invalidate();
+    }
+
+    private void scrollToSearchMatch(int index) {
+        if (!ready || doc == null || searchStarts == null
+                || index < 0 || index >= searchStarts.length) return;
+        int line = doc.lineAtChar(Math.max(0, searchStarts[index]));
+        float contentY = topPadBase + topInset + line * lineHeight;
+        scrollToY(Math.max(0f, contentY * zoom - viewH * 0.35f));
     }
 
     /** 排版是否已完成（探针与测试用）。 */
@@ -124,6 +178,9 @@ public class TxtView extends ZoomScrollView {
         ready = false;
         errorMessage = null;
         loadPercent = 0;
+        searchQuery = "";
+        searchStarts = new int[0];
+        activeSearch = -1;
         doc = new TxtDocument(f);
         invalidate();
         rebuild(0f);
@@ -232,7 +289,9 @@ public class TxtView extends ZoomScrollView {
 
     @Override
     protected int backgroundColor() {
-        return night ? 0xFF0F1216 : themeColor(R.attr.pageBg, 0xFFF2F6FC);
+        if (night) return 0xFF0F1216;
+        if (paper) return ReaderPaper.BG;
+        return themeColor(R.attr.pageBg, 0xFFF2F6FC);
     }
 
     @Override
@@ -241,7 +300,13 @@ public class TxtView extends ZoomScrollView {
     }
 
     @Override
+    protected void onPaperChanged() {
+        invalidate();
+    }
+
+    @Override
     protected void onDrawContent(Canvas canvas) {
+        hintPaint.setColor(night ? 0xFF888888 : (paper ? ReaderPaper.SUB : 0xFF888888));
         if (!ready) {
             String msg = errorMessage != null ? errorMessage
                     : text(R.string.txt_loading, loadPercent);
@@ -252,7 +317,7 @@ public class TxtView extends ZoomScrollView {
 
         textPaint.setTextSize(fontPx());
         textPaint.setTypeface(baseTypeface());
-        textPaint.setColor(night ? 0xFFD6D6D6 : 0xFF222222);
+        textPaint.setColor(night ? 0xFFD6D6D6 : (paper ? ReaderPaper.TEXT : 0xFF222222));
 
         float top = topPadBase + topInset;
         float visibleTop = scrollY / zoom;
@@ -263,15 +328,21 @@ public class TxtView extends ZoomScrollView {
         if (last > doc.lineCount() - 1) last = doc.lineCount() - 1;
 
         float baselineOffset = -textPaint.ascent();
+        final int qLen = searchQuery.length();
         for (int i = first; i <= last; i++) {
             String line = TextCompat.sanitize(doc.lineText(i));
             if (line.isEmpty()) continue;
-            canvas.drawText(line, pad, top + i * lineHeight + baselineOffset, textPaint);
+            float lineTop = top + i * lineHeight;
+            if (qLen > 0 && searchStarts.length > 0) {
+                drawLineSearchHighlights(canvas, line, doc.lineStartChar(i), doc.lineEndChar(i),
+                        lineTop, qLen);
+            }
+            canvas.drawText(line, pad, lineTop + baselineOffset, textPaint);
         }
 
         // 内容末尾留一点提示，避免最后一行紧贴屏幕底
         if (last == doc.lineCount() - 1) {
-            hintPaint.setColor(night ? 0xFF666666 : 0xFFAAAAAA);
+            hintPaint.setColor(night ? 0xFF666666 : (paper ? ReaderPaper.SUB : 0xFFAAAAAA));
             hintPaint.setTextSize(13 * getResources().getDisplayMetrics().density);
             hintPaint.setTextAlign(Paint.Align.CENTER);
             canvas.drawText(text(doc.isTruncated() ? R.string.txt_truncated : R.string.txt_end),
@@ -280,6 +351,51 @@ public class TxtView extends ZoomScrollView {
                             + 20 * getResources().getDisplayMetrics().density,
                     hintPaint);
         }
+    }
+
+    /** 给一行里的搜索命中画底色（当前命中橙色，其余黄色）。 */
+    private void drawLineSearchHighlights(Canvas canvas, String line, int lineStart, int lineEnd,
+                                          float lineTop, int qLen) {
+        int idx = firstOverlap(lineStart, qLen);
+        while (idx < searchStarts.length) {
+            int ms = searchStarts[idx];
+            if (ms >= lineEnd) break;
+            int me = ms + qLen;
+            if (me > lineStart) {
+                int ls = Math.max(ms, lineStart) - lineStart;
+                int le = Math.min(me, lineEnd) - lineStart;
+                if (ls < 0) ls = 0;
+                if (le > line.length()) le = line.length();
+                if (le > ls) {
+                    float x1 = pad + textPaint.measureText(line, 0, ls);
+                    float x2 = pad + textPaint.measureText(line, 0, le);
+                    searchPaint.setColor(idx == activeSearch
+                            ? (night ? 0x99FF9800 : 0xCCFFA726)
+                            : (night ? 0x66FFD54F : 0x80FFE082));
+                    canvas.drawRect(x1, lineTop, x2, lineTop + lineHeight, searchPaint);
+                }
+            }
+            idx++;
+        }
+    }
+
+    /** 第一个「结束位置 > lineStart」的命中下标（searchStarts 按升序）。 */
+    private int firstOverlap(int lineStart, int qLen) {
+        int lo = 0;
+        int hi = searchStarts.length - 1;
+        int ans = searchStarts.length;
+        int need = lineStart - qLen + 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (searchStarts[mid] >= need) {
+                ans = mid;
+                hi = mid - 1;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        if (ans > 0 && searchStarts[ans - 1] + qLen > lineStart) return ans - 1;
+        return ans;
     }
 
     /** 取本应用字符串；headless 探针用系统 Context，取不到时兜底。 */

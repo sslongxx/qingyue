@@ -16,8 +16,8 @@ import android.widget.Switch;
 public class SettingsActivity extends Activity {
 
     private Prefs prefs;
-    private Switch switchFollow, switchMain, switchDefaultKeepOn;
-    private View rowFollow, rowMainDark, rowDefaultKeepOn;
+    private Switch switchFollow, switchMain, switchDefaultKeepOn, switchPaper;
+    private View rowFollow, rowMainDark, rowDefaultKeepOn, rowPaper;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -98,6 +98,23 @@ public class SettingsActivity extends Activity {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 prefs.setDefaultKeepScreenOn(isChecked);
+            }
+        });
+
+        // 纸张护眼（v2.12.0）：仅影响阅读页正文配色，夜间模式下不生效
+        switchPaper = (Switch) findViewById(R.id.switchPaper);
+        rowPaper = findViewById(R.id.rowPaper);
+        switchPaper.setChecked(prefs.paperReader());
+        rowPaper.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchPaper.toggle();
+            }
+        });
+        switchPaper.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                prefs.setPaperReader(isChecked);
             }
         });
 

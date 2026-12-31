@@ -8,6 +8,8 @@ import java.io.RandomAccessFile;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * TXT 文档：分块读取 + 按宽度自动换行，只为「行」建索引，不把全文留在内存里。
@@ -427,6 +429,114 @@ final class TxtDocument {
             need -= take;
         }
         return sb.toString();
+    }
+
+    /** 第 index 行的全局起始字符偏移（搜索高亮 / 章节定位用）。 */
+    int lineStartChar(int index) {
+        if (index < 0 || index >= lineCount) return 0;
+        return lineStart[index];
+    }
+
+    /** 第 index 行的全局结束字符偏移（不含换行）。 */
+    int lineEndChar(int index) {
+        if (index < 0 || index >= lineCount) return 0;
+        return lineEnd[index];
+    }
+
+    private interface ChunkVisitor {
+        boolean visit(int index, String text);
+    }
+
+    /**
+     * 顺序读取每个解码块，用独立的解码器与临时缓冲，不碰 lineText 的共享缓存
+     * （可以在后台搜索线程调用，不会和主线程绘制互相踩）。
+     */
+    private void scanChunks(ChunkVisitor visitor) {
+        RandomAccessFile raf = null;
+        try {
+            raf = new RandomAccessFile(file, "r");
+            for (int i = 0; i < chunkCount; i++) {
+                long start = chunkByteStart[i];
+                long end = chunkByteEnd[i];
+                int len = (int) Math.max(0, Math.min(Integer.MAX_VALUE, end - start));
+                if (len <= 0) continue;
+                byte[] data = new byte[len];
+                raf.seek(start);
+                raf.readFully(data);
+                String text = new String(data, charset);
+                if (!visitor.visit(i, text)) break;
+            }
+        } catch (Throwable ignored) {
+            // 读取失败就返回已收集到的部分，与 lineText 的兜底一致
+        } finally {
+            if (raf != null) {
+                try {
+                    raf.close();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    /** 全文搜索：返回命中在解码字符流中的绝对偏移（后台线程可调用）。 */
+    TextSearch.Result findMatches(final String query, final int max) {
+        if (query == null || query.length() == 0 || max <= 0) {
+            return new TextSearch.Result(new int[0], false);
+        }
+        final int[] found = new int[max];
+        final int[] count = new int[]{0};
+        final boolean[] truncated = new boolean[]{false};
+        scanChunks(new ChunkVisitor() {
+            @Override
+            public boolean visit(int index, String text) {
+                int from = 0;
+                while (from <= text.length() - query.length()) {
+                    int pos = TextSearch.indexOfIgnoreCase(text, query, from);
+                    if (pos < 0) break;
+                    if (count[0] >= max) {
+                        truncated[0] = true;
+                        return false;
+                    }
+                    found[count[0]++] = chunkChar[index] + pos;
+                    from = pos + query.length();
+                }
+                return true;
+            }
+        });
+        int[] out = new int[count[0]];
+        System.arraycopy(found, 0, out, 0, count[0]);
+        return new TextSearch.Result(out, truncated[0]);
+    }
+
+    /** 识别 TXT 章节标题（后台线程可调用）；按文档顺序返回。 */
+    List<TxtChapters.Chapter> detectChapters() {
+        final List<TxtChapters.Chapter> out = new ArrayList<TxtChapters.Chapter>();
+        final int maxChapters = 5000;
+        scanChunks(new ChunkVisitor() {
+            @Override
+            public boolean visit(int index, String text) {
+                int start = 0;
+                int len = text.length();
+                while (start <= len) {
+                    int nl = text.indexOf('\n', start);
+                    int end = nl < 0 ? len : nl;
+                    if (end > start && text.charAt(end - 1) == '\r') end--;
+                    if (end > start) {
+                        String line = text.substring(start, end);
+                        TxtChapters.Chapter c = TxtChapters.matchLine(line,
+                                chunkChar[index] + start);
+                        if (c != null) {
+                            out.add(c);
+                            if (out.size() >= maxChapters) return false;
+                        }
+                    }
+                    if (nl < 0) break;
+                    start = nl + 1;
+                }
+                return true;
+            }
+        });
+        return out;
     }
 
     /** 字符偏移所在的行号（没有的取最近的前一行）。 */

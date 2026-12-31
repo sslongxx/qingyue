@@ -3,31 +3,15 @@ package com.QingYue.viewer;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
-import android.app.Dialog;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
-import android.text.Editable;
-import android.text.InputType;
-import android.text.TextWatcher;
-import android.util.TypedValue;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.MenuItem;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
-import android.widget.ArrayAdapter;
-import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -39,7 +23,6 @@ import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * 阅读界面。当前版本渲染 PDF；docx / doc 走占位提示（后续版本迭代）。
@@ -104,6 +87,13 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private boolean night;
     /** 当前文档是否保持屏幕常亮：打开时取设置里的「默认常亮」，菜单里可临时切换。 */
     private boolean keepScreenOn;
+    /** 阅读页纸张护眼主题（v2.12.0）：仅日间生效。 */
+    private boolean paper;
+    /** TXT 章节列表（v2.12.0）。 */
+    /** TXT 章节目录（v2.12.1 抽成独立控制器）。 */
+    private ReaderTxtChapters txtChaptersUi;
+    /** 全文搜索条（v2.12.1 抽成独立控制器，支持 TXT / EPUB / DOCX）。 */
+    private ReaderSearchController searchUi;
 
     public static void open(Context c, Uri uri, File file) {
         Intent i = new Intent(c, ReaderActivity.class);
@@ -122,6 +112,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         keepScreenOn = prefs.defaultKeepScreenOn();
         // 阅读页夜间：跟随系统时看系统；否则看阅读页自己的开关，与首页/设置互不影响（v2.11.5）
         night = prefs.isReaderNight(this);
+        paper = prefs.paperReader() && !night;
         setTheme(night ? R.style.AppTheme_Dark : R.style.AppTheme);
         setContentView(R.layout.activity_reader);
 
@@ -136,10 +127,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         morePanel = (ScrollView) findViewById(R.id.morePanel);
         morePanelContent = (LinearLayout) findViewById(R.id.morePanelContent);
         morePanelUi = new ReaderMorePanel(this, morePanel, morePanelContent, moreScrim);
+        txtChaptersUi = new ReaderTxtChapters(this, txtView);
         txtView.setTxtListener(new TxtView.TxtListener() {
             @Override
             public void onLoaded(int lineCount) {
                 pageInfoView.setText("0%");
+                if (!epubMode) txtChaptersUi.loadIfNeeded();
             }
 
             @Override
@@ -208,6 +201,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         pageInfoView = (TextView) findViewById(R.id.pageInfo);
         placeholder = (TextView) findViewById(R.id.placeholder);
         topBar = findViewById(R.id.topBar);
+        searchUi = new ReaderSearchController(this, findViewById(R.id.searchBar), topBar,
+                quickBar, txtView, docxView);
         btnNight = (ImageButton) findViewById(R.id.btnNight);
         btnMore = (ImageButton) findViewById(R.id.btnMore);
         btnMore.setOnClickListener(new View.OnClickListener() {
@@ -229,7 +224,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             @Override
             public void onClick(View v) {
                 if (morePanelUi != null && morePanelUi.isShowing()) hideMorePanel();
-                if (pageView.getVisibility() == View.VISIBLE) showJumpDialog();
+                if (pageView.getVisibility() == View.VISIBLE) {
+                    ReaderJumpDialog.show(ReaderActivity.this, pageView);
+                }
             }
         });
         moreScrim.setOnClickListener(new View.OnClickListener() {
@@ -255,6 +252,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         pageView.setNightMode(prefs.readerPdfNightMode(this));
         docxView.setNight(night);
         txtView.setNight(night);
+        pageView.setPaper(paper);
+        docxView.setPaper(paper);
+        txtView.setPaper(paper);
         txtView.setFontSizeSp(prefs.txtFontSize());
         applyNightIcon();
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
@@ -281,7 +281,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         docxView.setParaTapListener(new DocxView.ParaTapListener() {
             @Override
             public void onParagraphTap(int paraIndex) {
-                showParagraphText(paraIndex);
+                ReaderTextCopy.showParagraph(ReaderActivity.this, docxModel, paraIndex);
             }
         });
 
@@ -366,7 +366,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             docName = file.getName();
             docKey = file.getAbsolutePath();
         } else if (uri != null) {
-            docName = queryDisplayName(uri);
+            docName = IncomingFiles.displayName(getContentResolver(), uri);
             docKey = uri.toString();
         } else {
             showUnsupported(getString(R.string.unsupported_other));
@@ -408,6 +408,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 break;
             case DocItem.TYPE_TXT:
                 epubMode = false;
+                txtChaptersUi.reset();
                 setOverviewButton(0, null);
                 showReader(txtView);
                 pageInfoView.setText("0%");
@@ -418,6 +419,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             case DocItem.TYPE_EPUB:
                 // EPUB 解析成 txt 后复用 TXT 视图；左上角按钮变成目录
                 epubMode = true;
+                txtChaptersUi.reset();
                 epubToc = null;
                 setOverviewButton(R.drawable.ic_toc, getString(R.string.toc));
                 showReader(txtView);
@@ -548,6 +550,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     /** 单击内容区：显示 / 隐藏顶栏与底部胶囊。 */
     private void toggleBars() {
+        if (searchUi != null && searchUi.isActive()) return;
         if (morePanelUi != null && morePanelUi.isShowing()) {
             hideMorePanel();
             return;
@@ -602,204 +605,9 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         });
     }
 
-    private String queryDisplayName(Uri uri) {
-        // 兜底名不写死 .pdf（NOTES 坑 3）：认不出扩展名时交给 DocTypes 按 MIME 判定
-        return IncomingFiles.displayName(getContentResolver(), uri);
-    }
-
     private void showUnsupported(String message) {
         placeholder.setText(message);
         placeholder.setVisibility(View.VISIBLE);
-    }
-
-    /**
-     * 跳转页码对话框（v2.9.9sp2）：一行「页码 / 总页数 + 跳转」的紧凑卡片。
-     * 输入不合法时在卡片内就地显示红字，不弹 Toast —— Toast 会排队，
-     * 连点几十次后旧提示能在屏幕上滞留几十秒。
-     */
-    private void showJumpDialog() {
-        if (pageView.pageCount() <= 0) return;
-        final int total = pageView.pageCount();
-        final Dialog dlg = new Dialog(this);
-        // 用 Activity 的 Context 解析布局：对话框自带的主题里没有 cardBg / subText 这些自定义属性
-        View content = LayoutInflater.from(this).inflate(R.layout.dialog_jump, null);
-        dlg.setContentView(content);
-        final EditText edit = (EditText) content.findViewById(R.id.jumpInput);
-        TextView totalView = (TextView) content.findViewById(R.id.jumpTotal);
-        final TextView error = (TextView) content.findViewById(R.id.jumpError);
-        totalView.setText(getString(R.string.jump_total, total));
-        edit.setText(String.valueOf(pageView.currentPage() + 1));
-        edit.setSelectAllOnFocus(true);
-
-        final Runnable submit = new Runnable() {
-            @Override
-            public void run() {
-                int p;
-                try {
-                    p = Integer.parseInt(edit.getText().toString().trim());
-                } catch (Exception e) {
-                    p = -1;
-                }
-                if (p < 1 || p > total) {
-                    error.setText(getString(R.string.jump_range_error, total));
-                    error.setVisibility(View.VISIBLE);
-                    return;
-                }
-                dlg.dismiss();
-                pageView.jumpToPage(p - 1);
-            }
-        };
-        content.findViewById(R.id.jumpOk).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                submit.run();
-            }
-        });
-        edit.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                if (error.getVisibility() == View.VISIBLE) error.setVisibility(View.GONE);
-            }
-        });
-        edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            @Override
-            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
-                if (actionId == EditorInfo.IME_ACTION_DONE) {
-                    submit.run();
-                    return true;
-                }
-                return false;
-            }
-        });
-        dlg.show();
-        Window w = dlg.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(0.45f);
-            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        }
-    }
-
-    // ------------------------------------------------------------ 书签（v2.9）
-
-    /** 当前页有书签就删，没有就弹输入框起个名字。 */
-    private void toggleBookmark() {
-        if (!pageView.isReady()) {
-            // 静默返回会让人以为按钮坏了；这里明确说一句
-            Toast.makeText(this, R.string.overview_unavailable, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        int page = pageView.currentPage();
-        List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
-        if (Bookmarks.has(list, page)) {
-            Bookmarks.remove(list, page);
-            Bookmarks.save(prefs, docKey, list);
-            Toast.makeText(this, R.string.bookmark_deleted, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        askBookmarkName(page);
-    }
-
-    /**
-     * 加书签：预填「第 N 页」，可以直接确定，也可以改成「第三章 傅里叶变换」这种。
-     * 名称只存在本机，跟着文档的地址走（换路径就是另一份书签）。
-     */
-    private void askBookmarkName(final int page) {
-        final EditText edit = new EditText(this);
-        edit.setText(getString(R.string.bookmark_page_default, page + 1));
-        edit.setSelectAllOnFocus(true);
-        edit.setSingleLine(true);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.bookmark_name_title)
-                .setView(edit)
-                .setPositiveButton(R.string.ok, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        String name = edit.getText() == null ? "" : edit.getText().toString().trim();
-                        if (name.isEmpty()) {
-                            name = getString(R.string.bookmark_page_default, page + 1);
-                        }
-                        List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
-                        Bookmarks.add(list, page, name);
-                        Bookmarks.save(prefs, docKey, list);
-                        Toast.makeText(ReaderActivity.this, R.string.bookmark_added,
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    /** 书签列表：点一条跳过去，长按删除。 */
-    private void showBookmarkList() {
-        final List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
-        if (list.isEmpty()) {
-            Toast.makeText(this, R.string.bookmark_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String[] items = new String[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            Bookmarks.Mark m = list.get(i);
-            String name = m.name.isEmpty()
-                    ? getString(R.string.bookmark_page_default, m.page + 1) : m.name;
-            // 页码用全角空格对齐，长名称会被列表项自己省略
-            items[i] = (m.page + 1) + "\u3000" + name;
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_list_item_1, items);
-        final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(R.string.bookmark_list)
-                .setAdapter(adapter, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        pageView.jumpToPage(list.get(which).page);
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .create();
-        dlg.show();
-        // setAdapter 的列表没法直接挂长按，拿到内部的 ListView 自己接
-        dlg.getListView().setOnItemLongClickListener(
-                new android.widget.AdapterView.OnItemLongClickListener() {
-                    @Override
-                    public boolean onItemLongClick(android.widget.AdapterView<?> parent,
-                                                   View view, int position, long id) {
-                        if (position < 0 || position >= list.size()) return false;
-                        confirmDeleteBookmark(dlg, list.get(position));
-                        return true;
-                    }
-                });
-    }
-
-    private void confirmDeleteBookmark(final AlertDialog owner, final Bookmarks.Mark mark) {
-        String name = mark.name.isEmpty()
-                ? getString(R.string.bookmark_page_default, mark.page + 1) : mark.name;
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.bookmark_delete_title)
-                .setMessage(getString(R.string.bookmark_delete_msg, name))
-                .setPositiveButton(R.string.delete, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        List<Bookmarks.Mark> list = Bookmarks.load(prefs, docKey);
-                        Bookmarks.remove(list, mark.page);
-                        Bookmarks.save(prefs, docKey, list);
-                        if (owner != null) owner.dismiss();
-                        Toast.makeText(ReaderActivity.this, R.string.bookmark_deleted,
-                                Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
     }
 
     private void toggleNight() {
@@ -817,6 +625,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             txtView.setNight(n);
             night = n;
             applyNightIcon();
+            applyPaperTheme();
             syncOverviewNight();
             return;
         }
@@ -826,6 +635,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             docxView.setNight(n);
             night = n;
             applyNightIcon();
+            applyPaperTheme();
             syncOverviewNight();
             return;
         }
@@ -835,6 +645,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         prefs.setNightMode(mode);
         night = mode != PdfPageView.NIGHT_OFF;
         applyNightIcon();
+        applyPaperTheme();
         syncOverviewNight();
     }
 
@@ -976,7 +787,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                     new Runnable() {
                         @Override
                         public void run() {
-                            showJumpDialog();
+                            ReaderJumpDialog.show(ReaderActivity.this, pageView);
                         }
                     }));
             final int curPage = pageView.currentPage();
@@ -989,14 +800,14 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                     new Runnable() {
                         @Override
                         public void run() {
-                            toggleBookmark();
+                            ReaderBookmarkDialogs.toggle(ReaderActivity.this, prefs, docKey, pageView);
                         }
                     }));
             rows.add(ReaderMorePanel.row(R.drawable.ic_bookmarks, getString(R.string.bookmark_list),
                     new Runnable() {
                         @Override
                         public void run() {
-                            showBookmarkList();
+                            ReaderBookmarkDialogs.showList(ReaderActivity.this, prefs, docKey, pageView);
                         }
                     }));
             boolean atFitWidth = Math.abs(pageView.currentZoom() - 1f) < 0.01f;
@@ -1027,12 +838,37 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                         }
                     }));
         }
+        if (txtView.getVisibility() == View.VISIBLE) {
+            rows.add(ReaderMorePanel.row(R.drawable.ic_search, getString(R.string.search_all),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            if (searchUi != null) searchUi.open();
+                        }
+                    }));
+            if (!epubMode) {
+                rows.add(ReaderMorePanel.row(R.drawable.ic_toc, getString(R.string.chapter_toc),
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                if (txtChaptersUi != null) txtChaptersUi.show();
+                            }
+                        }));
+            }
+        }
         if (docx) {
+            rows.add(ReaderMorePanel.row(R.drawable.ic_search, getString(R.string.search_all),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            if (searchUi != null) searchUi.open();
+                        }
+                    }));
             rows.add(ReaderMorePanel.row(R.drawable.ic_copy, getString(R.string.copy_all),
                     new Runnable() {
                         @Override
                         public void run() {
-                            copyAllText();
+                            ReaderTextCopy.copyAll(ReaderActivity.this, docxModel);
                         }
                     }));
         }
@@ -1044,6 +880,13 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             }
         }));
         morePanelUi.show(rows);
+    }
+
+    private void applyPaperTheme() {
+        paper = prefs.paperReader() && !night;
+        pageView.setPaper(paper);
+        docxView.setPaper(paper);
+        txtView.setPaper(paper);
     }
 
     private void hideMorePanel() {
@@ -1093,6 +936,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
             lp.bottomMargin = baseQuickBottom + bottom;
             quickBar.setLayoutParams(lp);
         }
+        if (searchUi != null) searchUi.applyTopInset(top);
         if (morePanel != null && basePanelTop >= 0) {
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) morePanel.getLayoutParams();
             lp.topMargin = basePanelTop + top;
@@ -1171,66 +1015,6 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         });
     }
 
-    // ------------------------------------------------------------ 复制（v2.7.0）
-
-    /** 点某一段：弹窗显示整段文字（可选中），「复制」写进剪贴板。 */
-    private void showParagraphText(int idx) {
-        if (docxModel == null) return;
-        List<DocxModel.Para> paras = docxModel.flattenParas();
-        if (idx < 0 || idx >= paras.size()) return;
-        final String txt = DocxText.paraText(paras.get(idx));
-        if (txt.trim().length() == 0) {
-            Toast.makeText(this, R.string.copy_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        float d = getResources().getDisplayMetrics().density;
-        TextView tv = new TextView(this);
-        tv.setText(txt);
-        tv.setTextIsSelectable(true);
-        tv.setTextSize(16);
-        tv.setLineSpacing(0f, 1.15f);
-        int pad = (int) (18 * d);
-        tv.setPadding(pad, pad, pad, pad);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(tv, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 固定高度上限：长段落自己滚，按钮不会被顶出屏幕
-        int maxH = Math.max((int) (120 * d),
-                (int) (getResources().getDisplayMetrics().heightPixels * 0.6f));
-        sv.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxH));
-        new AlertDialog.Builder(this)
-                .setTitle(getString(R.string.para_title, idx + 1))
-                .setView(sv)
-                .setPositiveButton(R.string.copy_para, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dlg, int w) {
-                        copyToClipboard(txt);
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    /** ⋯ → 复制全文：整篇（含表格里的段落）一次复制。 */
-    private void copyAllText() {
-        if (docxModel == null) return;
-        String all = DocxText.allText(docxModel);
-        if (all.trim().length() == 0) {
-            Toast.makeText(this, R.string.copy_empty, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        copyToClipboard(all);
-    }
-
-    private void copyToClipboard(String text) {
-        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), text));
-        // Android 13+ 系统自己会弹「已复制」，再弹自己的就重了
-        if (Build.VERSION.SDK_INT < 33) {
-            Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
-        }
-    }
-
     private void openDocxUri(Uri uri) {
         copyIncoming(uri, "incoming.docx", new BackgroundLoad.Done<File>() {
             @Override
@@ -1283,6 +1067,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     @Override
     protected void onDestroy() {
+        if (searchUi != null) searchUi.destroy();
         if (overview != null) overview.close();
         if (pageView != null) pageView.close();
         if (txtView != null) txtView.close();
@@ -1315,6 +1100,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
 
     @Override
     public void onBackPressed() {
+        if (searchUi != null && searchUi.handleBack()) return;
         // 浮层面板盖在阅读页上时，返回键先关面板，不能直接把整个文档退了
         if (morePanelUi != null && morePanelUi.isShowing()) {
             hideMorePanel();

@@ -158,6 +158,93 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- 全文搜索条（v2.12.0）：搜索时取代顶栏显示 -->
+    <LinearLayout
+        android:id="@+id/searchBar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_gravity="top"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="26dp"
+        android:layout_marginEnd="12dp"
+        android:background="@drawable/reader_bar_bg"
+        android:elevation="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="14dp"
+        android:paddingEnd="2dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="17dp"
+            android:layout_height="17dp"
+            android:contentDescription="@null"
+            android:src="@drawable/ic_search"
+            android:tint="?android:attr/textColorSecondary" />
+
+        <EditText
+            android:id="@+id/searchInput"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@null"
+            android:hint="@string/search_hint"
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:maxLines="1"
+            android:padding="0dp"
+            android:singleLine="true"
+            android:textColor="?android:attr/textColorPrimary"
+            android:textColorHint="?attr/subText"
+            android:textSize="13.5sp" />
+
+        <TextView
+            android:id="@+id/searchCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:minWidth="38dp"
+            android:gravity="center"
+            android:textColor="?attr/subText"
+            android:textSize="11.5sp" />
+
+        <ImageButton
+            android:id="@+id/searchPrev"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/search_prev"
+            android:padding="10dp"
+            android:rotation="-90"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_up"
+            android:tint="?android:attr/textColorSecondary" />
+
+        <ImageButton
+            android:id="@+id/searchNext"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/search_next"
+            android:padding="10dp"
+            android:rotation="90"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_up"
+            android:tint="?android:attr/textColorSecondary" />
+
+        <ImageButton
+            android:id="@+id/searchClose"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/search_close"
+            android:padding="11dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_close"
+            android:tint="?android:attr/textColorSecondary" />
+    </LinearLayout>
+
     <!-- ⋯ 浮层：遮罩 + 面板 -->
     <View
         android:id="@+id/moreScrim"

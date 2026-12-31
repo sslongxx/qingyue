@@ -65,6 +65,15 @@ public final class Prefs {
         return followSystem() ? isSystemDark(c) : readerDark();
     }
 
+    /** 阅读页纸张护眼主题（默认关；夜间模式下不生效，v2.12.0）。 */
+    public boolean paperReader() {
+        return sp.getBoolean("paperReader", false);
+    }
+
+    public void setPaperReader(boolean on) {
+        sp.edit().putBoolean("paperReader", on).apply();
+    }
+
     /** 阅读页 PDF 夜间档位：0 日间 / 1 智能反色 / 2 暗色。 */
     public int nightMode() {
         return sp.getInt("nightMode", 0);

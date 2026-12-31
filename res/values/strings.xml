@@ -119,6 +119,17 @@
     <string name="appearance">外观</string>
     <string name="default_keep_screen_on">默认常亮</string>
     <string name="default_keep_screen_on_hint">打开文档时默认保持屏幕常亮</string>
+    <string name="paper_mode">纸张护眼</string>
+    <string name="paper_mode_hint">阅读页使用暖色纸张背景（夜间不生效）</string>
+    <string name="search_all">全文搜索</string>
+    <string name="search_hint">搜索全文</string>
+    <string name="search_no_result">无结果</string>
+    <string name="search_count">%1$d/%2$d</string>
+    <string name="search_prev">上一个</string>
+    <string name="search_next">下一个</string>
+    <string name="search_close">关闭搜索</string>
+    <string name="chapter_toc">章节目录</string>
+    <string name="no_chapters">未识别到章节</string>
     <string name="follow_system">跟随系统深色模式</string>
     <string name="follow_system_hint">系统为深色时，首页与阅读页都使用深色</string>
     <string name="main_night">夜间模式</string>

@@ -44,6 +44,8 @@ public abstract class ZoomScrollView extends View {
     protected int viewW;
     protected int viewH;
     protected boolean night;
+    /** v2.12.0：纸张护眼主题（仅在日间模式下生效）。 */
+    protected boolean paper;
 
     // ---- 快速滚动条（v2.3）：右侧细轨道 + 可拖动滑块 + 拖动时的进度气泡
     /** 空闲时的不透明度：完全不画的话用户根本发现不了这条轨道。 */
@@ -121,6 +123,10 @@ public abstract class ZoomScrollView extends View {
     protected void onNightChanged() {
     }
 
+    /** 纸张护眼主题变化后的回调。 */
+    protected void onPaperChanged() {
+    }
+
     /**
      * 内容坐标（zoom=1 单位）上的单击。
      *
@@ -135,7 +141,9 @@ public abstract class ZoomScrollView extends View {
     }
 
     protected int backgroundColor() {
-        return night ? 0xFF0F1216 : themeColor(R.attr.pageBg, 0xFFF2F6FC);
+        if (night) return 0xFF0F1216;
+        if (paper) return ReaderPaper.BG;
+        return themeColor(R.attr.pageBg, 0xFFF2F6FC);
     }
 
     /** 取当前主题里的颜色（实现见 {@link ThemeColors}）。 */
@@ -181,6 +189,18 @@ public abstract class ZoomScrollView extends View {
 
     public boolean isNight() {
         return night;
+    }
+
+    /** 设置纸张护眼主题（与夜间互斥：夜间时由各视图自己忽略 paper）。 */
+    public void setPaper(boolean p) {
+        if (paper == p) return;
+        paper = p;
+        onPaperChanged();
+        invalidate();
+    }
+
+    public boolean isPaper() {
+        return paper;
     }
 
     public float currentZoom() {

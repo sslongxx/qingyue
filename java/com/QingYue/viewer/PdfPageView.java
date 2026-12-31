@@ -133,6 +133,7 @@ public class PdfPageView extends ZoomScrollView {
     private final Paint borderPaint = new Paint();
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dimPaint = new Paint();
+    private final Paint paperPaint = new Paint();
     private final Rect srcRect = new Rect();
     private final RectF dstRect = new RectF();
     private final Path cardClip = new Path();
@@ -161,6 +162,7 @@ public class PdfPageView extends ZoomScrollView {
         textPaint.setTextAlign(Paint.Align.CENTER);
         pageBgPaint.setColor(themeColor(R.attr.cardBg, 0xFFFFFFFF));
         dimPaint.setColor(0x66000000);
+        paperPaint.setColor(ReaderPaper.PDF_TINT);
     }
 
     // ------------------------------------------------------------ 对外 API
@@ -331,7 +333,7 @@ public class PdfPageView extends ZoomScrollView {
         if (nightMode == mode) return;
         nightMode = mode;
         night = mode != NIGHT_OFF;
-        pageBgPaint.setColor(night ? 0xFF303030 : 0xFFFFFFFF);
+        updatePageBg();
         releaseAllBitmaps();
         invalidate();
     }
@@ -449,13 +451,27 @@ public class PdfPageView extends ZoomScrollView {
 
     @Override
     protected int backgroundColor() {
-        return night ? 0xFF0F1216 : themeColor(R.attr.pageBg, 0xFFF2F6FC);
+        if (night) return 0xFF0F1216;
+        if (paper) return ReaderPaper.BG;
+        return themeColor(R.attr.pageBg, 0xFFF2F6FC);
+    }
+
+    private void updatePageBg() {
+        if (night) pageBgPaint.setColor(0xFF303030);
+        else if (paper) pageBgPaint.setColor(ReaderPaper.SHEET);
+        else pageBgPaint.setColor(themeColor(R.attr.cardBg, 0xFFFFFFFF));
     }
 
     @Override
     protected void onNightChanged() {
         // 基类的 setNight 会走这里；PDF 的三档模式由 setNightMode 处理，这里只兜底。
         releaseAllBitmaps();
+    }
+
+    @Override
+    protected void onPaperChanged() {
+        updatePageBg();
+        invalidate();
     }
 
     @Override
@@ -864,7 +880,7 @@ public class PdfPageView extends ZoomScrollView {
     protected void onDrawContent(Canvas canvas) {
         if (!ready) {
             // 基类在 contentReady()==false 时用屏幕坐标调用本方法
-            prepareTextPaint(night ? 0xFFBDBDBD : 0xFF666666);
+            prepareTextPaint(night ? 0xFFBDBDBD : (paper ? ReaderPaper.SUB : 0xFF666666));
             drawCenteredMultiline(canvas,
                     errorMessage != null ? errorMessage : text(R.string.loading),
                     viewW / 2f, viewH / 2f);
@@ -902,7 +918,7 @@ public class PdfPageView extends ZoomScrollView {
             // 这一页在文件里没有可用的页对象，或者渲染失败过：画占位，不再反复重试
             canvas.drawRoundRect(dstRect, r, r, pageBgPaint);
             canvas.drawRoundRect(dstRect, r, r, borderPaint);
-            prepareTextPaint(night ? 0xFF9E9E9E : 0xFF888888);
+            prepareTextPaint(night ? 0xFF9E9E9E : (paper ? ReaderPaper.SUB : 0xFF888888));
             canvas.drawText(text(isMissing(index)
                             ? R.string.pdf_page_missing : R.string.pdf_page_failed,
                             index + 1),
@@ -924,13 +940,16 @@ public class PdfPageView extends ZoomScrollView {
             if (nightMode == NIGHT_DIM) {
                 // 暗色模式：不反色（照片、图表保持本色），只把整体压暗
                 canvas.drawRect(dstRect, dimPaint);
+            } else if (paper && nightMode == NIGHT_OFF) {
+                // 纸张护眼：在页面上叠一层很淡的暖色，保持图表/图片可读
+                canvas.drawRect(dstRect, paperPaint);
             }
             canvas.restore();
             if (stale) requestRender(index);
         } else {
             canvas.drawRoundRect(dstRect, r, r, pageBgPaint);
             canvas.drawRoundRect(dstRect, r, r, borderPaint);
-            prepareTextPaint(night ? 0xFF9E9E9E : 0xFF888888);
+            prepareTextPaint(night ? 0xFF9E9E9E : (paper ? ReaderPaper.SUB : 0xFF888888));
             canvas.drawText(text(R.string.rendering, index + 1),
                     left + w / 2f, top + h / 2f, textPaint);
             requestRender(index);
