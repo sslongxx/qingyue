@@ -1,3 +1,40 @@
+## v2.12.1 (versionCode 61) — 结构拆分：阅读页控制器与 DOCX 图片缓存
+
+- 把 `ReaderActivity` 中 v2.12.0 新增和原本拥挤的逻辑拆成独立类（行为不变）：
+  - `ReaderSearchController`：搜索条显隐、输入防抖、后台查找、高亮与上下切换
+  - `ReaderTxtChapters`：TXT 章节识别缓存与「章节目录」弹窗
+  - `ReaderJumpDialog`：页码跳转弹窗
+  - `ReaderBookmarkDialogs`：书签新增 / 列表 / 长按删除
+  - `ReaderTextCopy`：DOCX 段落复制弹窗、复制全文与剪贴板写入
+- `DocxView` 抽出 `DocxImageCache`（按需解码、图片头宽高缓存、48 MB LRU 淘汰）
+- `ReaderActivity` 1710 行 → 约 1110 行，`DocxView` 825 行 → 约 720 行；同步清理未使用的导入与重复工具方法
+- 全量编译通过；纯逻辑回归 12 组全过；API 26 / 28 兼容检查通过；签名未变（`85ba51e8…16ee89f4`）；`aapt2 badging` 读回 `versionCode 61` / `2.12.1`，体积 377 718 字节
+- APK SHA-256：`94fe9b93000b2925c13e72ee405cbde8b5e783266fc7f216fe9f3e433d6feaad`
+- 新增 GitHub Actions CI（`.github/workflows/ci.yml`）与 `tools/check_version.sh`：push / PR 时自动跑版本一致性检查、12 组纯逻辑回归、API 26/28 兼容检查、未签名 APK 构建，并上传构建产物 artifact（CI 不接触签名密钥）
+
+## v2.12.0 (versionCode 60) — 全文搜索、TXT 章节目录与纸张护眼主题
+
+### 新增
+
+- **全文搜索（TXT / EPUB / DOCX，含 PPTX 文本）**：⋯ → 全文搜索，顶栏切换为搜索条；输入关键词自动防抖搜索（不保存搜索词），忽略大小写，高亮全部命中，当前命中橙色、其余黄色，上下箭头循环跳转并自动滚动；命中超过 500 个时显示「N+」
+  - TXT/EPUB：`TxtDocument.findMatches` 在独立解码器上按块扫描，不碰主线程绘制缓存；高亮按行精确绘制
+  - DOCX/PPTX：新增纯逻辑 `DocxSearch`，搜索文本与页面实际绘制文字一致（含列表标记、emoji 清理），用 `BackgroundColorSpan` 高亮并自动滚到目标段
+  - 新增 `TextSearch`（忽略大小写查找、偏移、上限截断）与 `SearchChaptersProbe` 第 12 组纯逻辑回归
+- **TXT 章节目录**：新增 `TxtChapters` 章节标题识别（第 N 章/回/卷/节/部/篇/集、序章/楔子/引线/尾声/番外、Chapter N），过滤目录点线与长句误判；⋯ → 章节目录弹出章节列表并高亮当前章，点击跳转
+- **纸张护眼主题**：设置页「外观」新增「纸张护眼」开关（`paperReader`，默认关）；开启后阅读页使用暖纸底色与深棕文字，PDF 页面叠加淡暖色（保持图片/图表可读），夜间模式下自动不生效；首页与设置页主题不变
+
+### 文档与条款
+
+- 隐私政策升 v1.5：4.2 第 3 项与附录 C 增加 `paperReader`（默认 `false`），并注明全文搜索不保存搜索词；用户协议升 v1.6 同步 6.1；重新生成内置文本与 PDF
+- README、NOTES 同步功能说明与实现要点
+
+### 验证
+
+- 全量编译通过；纯逻辑回归 12 组全过（新增 `SearchChaptersProbe`）；API 26 / 28 兼容检查通过
+- 签名证书未变（SHA-256 `85ba51e8…16ee89f4`），可直接覆盖安装；`aapt2 badging` 读回 `versionCode 60` / `2.12.0`，体积 377 716 字节
+- APK SHA-256：`c44f2efb3ad578250cbf2a95589fc9a37153fc389562aec377ce55956f597635`
+- 搜索条、章节弹窗与纸张配色的视图路径仍建议真机过一遍；PDF 仍不支持全文搜索/文字选择（无文字层解析）
+
 ## v2.11.8 (versionCode 59) — 修复缩小状态缩放/链接坐标，外部文件复制移到后台
 
 - 修复低于 100% 的缩小状态下水平坐标换算没有计入画面居中：`ZoomScrollView` 的捏合/双击/倍率滑块会按错误的内容点定位，画面横向跳动；PDF 内部链接在缩小状态下也会点不中。新增纯函数 `ZoomGeometry`，绘制、点击/长按/缩放焦点共用同一套变换

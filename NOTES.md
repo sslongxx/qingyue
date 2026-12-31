@@ -1605,6 +1605,52 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
    缩放只验证了纯函数，外部 URI 复制只过了编译。真机需分别试：低于 100% 的捏合/双击/
    链接点击，以及各格式从「打开方式」进入。
 
+## 六点二十八、v2.12.0：全文搜索、TXT 章节目录与纸张护眼
+
+1. **搜索不要复用 TxtDocument 的共享缓存**：`lineText` 的 `cachedChunk/prevChunk` 是主线程
+   绘制用的可变字段。后台搜索/章节识别改走 `scanChunks`，自己开 `RandomAccessFile` 和
+   新的 `new String(data, charset)`，只读 `chunkChar/lineStart` 这些构建后不再变的索引；
+   偏移与 `lineStart` 同一坐标系（解码字符流绝对偏移），高亮时用 `lineStartChar/lineEndChar`
+   换算。搜索命中上限 500，按块扫描，跨越换行/块的短语不保证命中（chunk 边界在换行后）。
+2. **DOCX 搜索偏移必须与绘制文本一致**：`DocxSearch.paraDisplayText` 必须和
+   `DocxView.buildSpannable` 完全同源：marker + 两个空格、run 文本先
+   `TextCompat.sanitize` 再 tab 转空格、图片跳过、`lineBreak` 保留换行。emoji 清理会把
+   代理对缩成一个空格，所以不能直接用 `DocxText.paraText` 的原始偏移去加 span。
+   高亮通过 `BackgroundColorSpan` 做，`setSearch` / `setActiveSearchHit` 会触发 `rebuild()`。
+3. **TXT 章节识别走保守规则**：`TxtChapters.matchLine` 只认常见标题开头（第 N 章/回/卷…、
+   序章/楔子/尾声/番外、Chapter N），拒绝超 60 字、句末标点、点线目录行，避免把正文
+   误判；`TxtDocument.detectChapters` 按块按行扫描，最多 5000 条，加载完在后台跑，不阻塞阅读。
+4. **纸张护眼的边界**：它是阅读页的画布配色，不重建 Activity 主题（首页/设置仍走原有
+   日间/夜间主题）。`ZoomScrollView.paper` 与 `night` 互斥，由 `ReaderActivity.applyPaperTheme()`
+   按 `prefs.paperReader() && !night` 同步三个视图；PDF 页面用 `PDF_TINT` 淡暖色叠层而不是
+   重新渲染位图，避免破坏夜间反色/缩放缓存。`paperReader` 已写入隐私政策 v1.5 附录 C。
+5. **搜索 UI 细节**：搜索条与顶栏同高、位于同一坐标，打开时隐藏 topBar/quickBar，关闭恢复；
+   返回键优先关搜索；搜索栏文字变化做 260ms 防抖，IME 搜索立即执行；`searchSeq` 防止旧
+   任务晚返回覆盖新结果；`DocxSearch` 与 `TextSearch` 都有第 12 组 `SearchChaptersProbe` 钉住。
+6. **已知边界**：PDF 无文字层，搜索/文字选择仍未做；DOCX 搜索按段进行（跨段短语不命中），
+   上限 500 条；TXT 跨块的查询（如包含换行）不保证命中；这些先保持最小实现，后续有需要
+   再扩展。
+
+## 六点二十九、v2.12.1：结构整理（行为不变）
+
+1. **ReaderActivity 再瘦身**：v2.12.0 后它涨到 1710 行；把边界清楚、持有 View 的
+   交互块拆成 5 个同包类：`ReaderSearchController`（搜索条 + 后台查找 + 高亮）、
+   `ReaderTxtChapters`（TXT 章节识别与弹窗）、`ReaderJumpDialog`、`ReaderBookmarkDialogs`、
+   `ReaderTextCopy`。`ReaderActivity` 只保留生命周期、格式路由、顶/底栏、总览与快捷条，
+   降到约 1110 行。以后再加阅读页弹窗/浮层优先写独立类，避免再堆回 Activity。
+2. **DocxView 图片缓存抽成 DocxImageCache**：缓存键（同一 `byte[]` 引用 + 采样倍数）、
+   只读文件头的宽高缓存、48 MB accessOrder 淘汰全部收进该类；`DocxView` 只保留
+   `images.imageFor/bounds/contains/trim/clear` 调用，夜景/转屏重排时仍故意不清缓存。
+3. **重构验证**：只搬代码不改行为；全量编译 + 12 组纯逻辑回归 + API 26/28 兼容检查通过。
+   视图类仍无法在无 window 服务的环境实例化，涉及 UI 的改动仍需真机确认。
+
+4. **CI（v2.12.1 之后）**：新增 `.github/workflows/ci.yml` + `tools/check_version.sh`。
+   workflow 在 ubuntu-latest 上装 JDK 17，用 runner 的 Android SDK + sdkmanager 补齐
+   android-36 / android-28 平台，跑版本一致性、12 组纯逻辑回归、API 26/28 审计，再以
+   `SIGN=0` 构建未签名 APK 并上传 artifact。runner 是 x86_64，工具链直接取 build-tools；
+   签名仍只在本地做，CI 不保存 keystore。`api_compat_check.sh` 默认从 `$HOME/android-sdk`
+   找平台，workflow 里用软链把 SDK 指过去，避免了改脚本行为。
+
 ## 八、还欠着的债
 
 | 项 | 说明 |
@@ -1616,13 +1662,13 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 | `htmlToText` 仍是 10 遍全串扫描 | 六点二十二证明了"合并成复杂 alternation"更慢，正确解法是单遍状态机（一次遍历完成标签删除/替换 + 实体 + 空白归一），估计 2~3 倍。但边界多（属性里的 `>`、自闭合、注释、script 内容），必须有真机回归再动。 |
 | docx 图片是「画到才解」的同步解码 | 六点二十三：首次滚到一张没显示过的图，那一帧要现场解码（几十毫秒），预取只提前一屏、每帧两张，fling 特别快时仍可能先见空白。真机上若明显，改成单线程解码 + 优先级队列（当前视口 > 下一屏 > 其余）。 |
 | `ImageScale` 的 2 倍余量是经验值 | 解码后长边落在 `(want, 2×want]`。想要更省内存可以收紧到 1.5 倍，但放大时的观感会变差；需要真机对比截图才能定。 |
-| `ReaderActivity` 969 行（v2.8.2 前 1044） | v2.8.2 已把格式分发（`routeByType`）、后台加载（`BackgroundLoad`）、外部文件复制（`IncomingFiles`）拆出去；剩下是顶栏/快捷条、⋯ 面板、页面总览开关和几个弹窗，都绑着界面状态。再拆的收益主要是"更短"，动之前先想清楚 UI 没法自动回归。 |
+| `ReaderActivity` 约 1110 行 | v2.12.1 已把搜索、TXT 章节、跳页/书签弹窗、复制工具拆成独立类；剩下顶栏/快捷条、⋯ 面板、页面总览、格式打开与生命周期，仍绑着界面状态。再拆前先想清楚 UI 没法自动回归。 |
 | ⋯ 面板与几个弹窗仍在 `ReaderActivity` 内 | `showMorePanel`（约 70 行）、`showJumpDialog`、`showParagraphText`、目录弹窗都直接持有 Activity 的 View。要拆可先做「只构建 View、回调由 Activity 给」的 `ReaderTocPanel` / `ReaderJumpDialog`，和已有的 `ReaderMorePanel` 同一种做法。 |
 | `PdfPageView` 的位图缓存仍在类内（约 150 行） | 可以抽成 `PageRasterCache`。没做是因为并发细节多，收益是"更短"而不是"更对"。 |
 | PDF 渲染宽度上限 2000px | 3 倍以上放大发虚。真正解法是分块渲染（只渲染可视区域的高分辨率切片）。 |
-| `DocxView` 726 行 | 段落排版、表格排版、图片缓存、绘制指令流都在一个类里；再拆可按「排版 / 图片缓存 / 绘制」三块分。图片缓存那部分（`ImageKey` + `imageFor` + `trimImageCache`）已经相对独立，可以搬成 `DocxImageCache`。 |
+| `DocxView` 约 720 行 | 图片缓存已拆成 `DocxImageCache`；剩余段落排版、表格排版与绘制指令流仍在一个类里，再拆可按「排版 / 绘制」两块分。 |
 | Android 8.0 真机验证 | v2.8.0 只做了 minSdk 26 + 编译审计 + 探针；8.0 的旧 PDFium 行为（尤其 native 崩溃）没验证过，见坑 69。 |
-| 功能上没做的 | 自动裁剪白边、加密 PDF、PDF 文本选择/搜索等。取舍理由见 [CHANGELOG](CHANGELOG.md) 的"有意没做"清单。 |
+| 功能上没做的 | 自动裁剪白边、加密 PDF、PDF 文本选择/搜索等。取舍理由见 [CHANGELOG](CHANGELOG.md) 的"有意没做"清单。TXT/DOCX/EPUB 已有全文搜索与高亮，PDF 暂无文字层解析。 |
 | 查看时间的局限 | `seen2:<摘要>` 只在打开受支持的文档且成功进入阅读页时写入；从外部 Uri 打开的临时文件无法回写原文件，排序时按「尚未查看」处理；目前也没有单独清除查看记录的入口（只能清除应用数据）。 |
 | 首页排序的读取开销 | `SORT_VIEWED` 每次加载会对目录内每个条目读一次摘要键；目录极大时可考虑缓存查看时间或批量读取，当前只适合普通文件夹。 |
 | 首页列表无搜索 / 长按操作 | 尚未做按文件名搜索、长按重命名/删除/分享；目录内文件极多时也没有分页或增量显示。 |
