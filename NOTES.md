@@ -1646,10 +1646,33 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 
 4. **CI（v2.12.1 之后）**：新增 `.github/workflows/ci.yml` + `tools/check_version.sh`。
    workflow 在 ubuntu-latest 上装 JDK 17，用 runner 的 Android SDK + sdkmanager 补齐
-   android-36 / android-28 平台，跑版本一致性、12 组纯逻辑回归、API 26/28 审计，再以
+   android-36 / android-28 / android-26 平台，跑版本一致性、14 组纯逻辑回归、API 26/28 审计，再以
    `SIGN=0` 构建未签名 APK 并上传 artifact。runner 是 x86_64，工具链直接取 build-tools；
    签名仍只在本地做，CI 不保存 keystore。`api_compat_check.sh` 默认从 `$HOME/android-sdk`
    找平台，workflow 里用软链把 SDK 指过去，避免了改脚本行为。
+
+## 六点三十、v2.13.0：设置页补齐、PDF 大纲与搜索打磨
+
+1. **设置页数据操作的安全边界**：`StorageCleanup` 只接受调用方传入的目录（设置页传
+   `getCacheDir()`），递归统计/删除时不跟随符号链接；清理缓存保留 cache 目录本身。
+   `Prefs.clearReadingRecords` 只按前缀删除 `page2:`/`zoom2:`/`seen2:`/`bm:` 和旧的
+   `page:`/`zoom:`，并移除 `viewedRev`，不动字体、主题、排序、目录等设置；删除前必须
+   二次确认，因为不可恢复。版本号从 `PackageManager` 实时读取，避免与 build.sh 漂移。
+2. **PDF 内置大纲**：`PdfOutline` 复用 `PdfObjects`，页树映射对象号→页序；标题先看
+   UTF-16BE/LE BOM 再退回 Latin-1；目标页支持 `/Dest` 数组、`/A /GoTo /D`、Catalog
+   `/Dests` 字典与 `/Names /Dests` 名字树；用 visited 集合防 `/Next` 环路、限制 2000 条。
+   只对本地文件路径做解析（`openDescriptor` 直接拿 fd 时无路径；分享进来的 PDF 暂不解析
+   大纲，除非走缓存回退）。有目录才在 ⋯ 面板出现「文档目录」，失败静默降级。
+3. **搜索打磨**：`TextSearch.Cancel` 是 volatile 标志；TXT 按块扫描、DOCX 按段扫描每个
+   循环都检查它，避免大文件旧搜索白跑。`TextSearch.snippet` 折叠空白并补省略号；
+   `TxtDocument.findMatches` 返回 `SearchOutcome{starts,snippets,truncated}`，
+   `DocxSearch.Result` 加平行 `snippets`；控制器点 `searchCount` 弹出 AlertDialog 结果
+   列表跳转。搜索词仍不落盘。
+4. **探针**：`PdfOutlineProbe` 第 13 组（多级、UTF-16 标题、GoTo、命名目标、无大纲/
+   缺文件）、`StorageCleanupProbe` 第 14 组（递归大小、清空保留目录）；`make_samples.py`
+   生成 `pdf-outline.pdf` 并让 `run_pure.sh` 在样本缺失时重建。
+5. **验证边界**：设置新卡片、大纲弹窗与结果列表都是 UI 路径，需真机确认；PDF 文字层
+   搜索/选择仍未做。
 
 ## 八、还欠着的债
 
@@ -1672,4 +1695,4 @@ PDF 的 ⋯ 面板有 8 项，每项 56dp 起（带副标题约 64dp）。8 × 6
 | 查看时间的局限 | `seen2:<摘要>` 只在打开受支持的文档且成功进入阅读页时写入；从外部 Uri 打开的临时文件无法回写原文件，排序时按「尚未查看」处理；目前也没有单独清除查看记录的入口（只能清除应用数据）。 |
 | 首页排序的读取开销 | `SORT_VIEWED` 每次加载会对目录内每个条目读一次摘要键；目录极大时可考虑缓存查看时间或批量读取，当前只适合普通文件夹。 |
 | 首页列表无搜索 / 长按操作 | 尚未做按文件名搜索、长按重命名/删除/分享；目录内文件极多时也没有分页或增量显示。 |
-| 设置页仍较轻 | 目前只有隐私政策、用户协议两行，尚无「关于（版本号/更新日志）」、主题跟随系统、清除缓存等功能。 |
+| 设置页仍可补充 | v2.13.0 已补清除缓存/清除阅读记录/版本号/开源许可；仍无「更新日志」原文页、字号/行距等阅读外观细项。 |

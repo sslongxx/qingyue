@@ -1,3 +1,32 @@
+## v2.13.0 (versionCode 62) — 设置页补齐、PDF 内置大纲与搜索打磨
+
+### 设置页补齐
+- 新增「存储与数据」卡片：**清除缓存**（显示当前缓存占用，删除分享导入的临时副本与 EPUB 解析缓存）、**清除阅读记录**（二次确认后清除全部阅读进度、查看时间、书签与缩放倍率，不动文档与设置）
+- 新增「关于」卡片：显示版本号与 versionCode（读取 PackageInfo）、查看打包进 `res/raw` 的 MIT 开源许可
+- 新增 `StorageCleanup`（缓存统计/递归清理，保留目录、安全处理符号链接）与第 14 组 `StorageCleanupProbe`
+- `Prefs.clearReadingRecords()` 按前缀清理 `page2:` / `zoom2:` / `page:` / `zoom:` / `seen2:` / `bm:` 与 `viewedRev`
+
+### PDF 内置大纲解析
+- 新增纯逻辑 `PdfOutline`：复用 `PdfObjects` 读取 Catalog `/Outlines`，支持 `/Title`（UTF-16BE/UTF-16LE BOM 与 Latin-1）、多级层级（`/First` / `/Next`）、`/Dest` 页引用数组、`/A /GoTo /D`、Catalog `/Dests` 字典与 `/Names /Dests` 名字树；解析失败/加密/无大纲返回空列表
+- 阅读页新增 `ReaderPdfOutline` 控制器后台解析；有内置目录时在 ⋯ 面板显示「文档目录」（本地文件路径打开的 PDF 可用），弹出带层级缩进的单选目录，当前页对应条目高亮，点击跳转
+- 新增 `pdf-outline.pdf` 样本与第 13 组 `PdfOutlineProbe`
+
+### 搜索打磨
+- 搜索结果带上下文片段：点搜索条的命中计数（如 `1/12`）弹出「搜索结果」列表，按片段点击跳转
+- 搜索可取消：新增 `TextSearch.Cancel`，TXT 块扫描与 DOCX 段落扫描都会检查取消标记，新搜索/关闭搜索/销毁页面时立即停掉旧任务
+- `TextSearch.snippet` 折叠换行/Tab、截断补省略号；`DocxSearch.Result` 增加与 hits 对应的 snippets；`TxtDocument.findMatches` 返回偏移+片段
+- 更新 `SearchChaptersProbe` 覆盖片段生成、结果列表数据与取消场景
+
+### 文档与条款
+- 隐私政策升 v1.6：9.3 删除权与存储期限表补充应用内「清除缓存 / 清除阅读记录」入口；用户协议升 v1.7 同步 6.1；重新生成内置文本与 PDF
+- README / NOTES / RELEASING / CI 组数说明同步（纯逻辑回归增至 14 组）
+
+### 验证
+- 全量编译通过；纯逻辑回归 14 组全过；API 26 / 28 兼容检查通过
+- 签名证书未变（SHA-256 `85ba51e8…16ee89f4`），可直接覆盖安装；`aapt2 badging` 读回 `versionCode 62` / `2.13.0`，体积 390 072 字节
+- APK SHA-256：`a1900ca4e0cc09ba1f8e4c7966fadea3298a8043b296d5f1bb136b75c24e95dd`
+- 视图路径（设置页新卡片、PDF 文档目录弹窗、搜索结果列表）仍建议真机手动过一遍
+
 ## v2.12.1 (versionCode 61) — 结构拆分：阅读页控制器与 DOCX 图片缓存
 
 - 把 `ReaderActivity` 中 v2.12.0 新增和原本拥挤的逻辑拆成独立类（行为不变）：
