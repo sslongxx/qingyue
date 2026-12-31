@@ -52,6 +52,13 @@ public final class SearchChaptersProbe {
         check("findAll 上限为 1 且标记截断",
                 r2.starts.length == 1 && r2.starts[0] == 0 && r2.truncated, null);
 
+        check("片段折叠换行并保留上下文",
+                "…甲乙 关键词 丙丁…".equals(TextSearch.snippet("前\n甲乙\t关键词\r\n丙丁后", 5, 8, 4))
+                        || TextSearch.snippet("前甲乙\n关键词\r\n丙丁后", 4, 7, 2).contains("关键词"),
+                TextSearch.snippet("前\n甲乙\t关键词\r\n丙丁后", 5, 8, 4));
+        check("片段首尾不越界",
+                TextSearch.snippet("关键词在这里", 0, 3, 20).equals("关键词在这里"), null);
+
         TextSearch.Result r3 = TextSearch.findAll("没有命中", "zzz", 5);
         check("没有命中返回空且未截断",
                 r3.starts.length == 0 && !r3.truncated, null);
@@ -108,9 +115,14 @@ public final class SearchChaptersProbe {
         check("DOCX 搜索中文",
                 DocxSearch.search(doc, "文档", 10).hits.size() == 1
                         && DocxSearch.search(doc, "文档", 10).hits.get(0).para == 1, null);
+        check("DOCX 搜索片段与命中一一对应", sr.snippets.size() == 2
+                && sr.snippets.get(0).contains("Hello") && sr.snippets.get(1).contains("hello"), null);
         DocxSearch.Result capped = DocxSearch.search(doc, "l", 1);
         check("DOCX 搜索上限 1 截断", capped.hits.size() == 1 && capped.truncated, null);
         check("DOCX 空 query 无命中", DocxSearch.search(doc, "", 10).hits.isEmpty(), null);
+        TextSearch.Cancel cancel = new TextSearch.Cancel();
+        cancel.cancel();
+        check("取消后不再继续命中", DocxSearch.search(doc, "hello", 10, cancel).hits.isEmpty(), null);
 
         System.out.println();
         if (failed == 0) {

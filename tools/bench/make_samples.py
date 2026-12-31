@@ -401,6 +401,51 @@ def _xref_stream_mixed(plain_objs, stream_objs, root_num):
     return bytes(out)
 
 
+def pdf_outline(out):
+    """
+    带内置大纲（文档书签）的 PDF 样本（v2.13.0）。覆盖：
+      · 顶层顺序 + 子条目（/First /Next /Parent 层级）
+      · UTF-16BE BOM 中文标题与 ASCII 标题
+      · /Dest 页引用数组、/A /GoTo /D、Catalog /Dests 字典、/Names /Dests 名字树
+    期望条目顺序与页码：
+      第一章 开始  depth 0  page 0
+      Chapter 2    depth 0  page 1
+        Section 2.1 depth 1 page 1
+      第三章        depth 0  page 2
+      Cover        depth 0  page 0
+    """
+    w, h = 612, 792
+
+    def hex_title(s):
+        return (b"\xfe\xff" + s.encode("utf-16-be")).hex().upper().encode("ascii")
+
+    objs = []
+    objs.append((1, b"<< /Type /Catalog /Pages 2 0 R /Outlines 20 0 R "
+                    b"/Dests << /chap3 [7 0 R /Fit] >> "
+                    b"/Names << /Dests 30 0 R >> >>"))
+    objs.append((2, b"<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] /Count 3 "
+                    b"/MediaBox [0 0 612 792] >>"))
+    for page_num, content_num, tag in ((3, 4, "p1"), (5, 6, "p2"), (7, 8, "p3")):
+        objs.append((page_num, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                                 b"/Resources << >> /Contents %d 0 R >>" % content_num))
+        objs.append((content_num, _stream(_page_ops(w, h, tag))))
+    # 大纲树：根 20 → 21 → 22（子 24）→ 23 → 25
+    objs.append((20, b"<< /Type /Outlines /First 21 0 R /Last 25 0 R /Count 5 >>"))
+    objs.append((21, b"<< /Title <" + hex_title("第一章 开始") + b"> /Parent 20 0 R "
+                     b"/Next 22 0 R /Dest [3 0 R /Fit] >>"))
+    objs.append((22, b"<< /Title (Chapter 2) /Parent 20 0 R /Prev 21 0 R /Next 23 0 R "
+                     b"/First 24 0 R /Last 24 0 R /Count 1 /Dest [5 0 R /Fit] >>"))
+    objs.append((24, b"<< /Title (Section 2.1) /Parent 22 0 R "
+                     b"/A << /S /GoTo /D [5 0 R /XYZ 0 792 0] >> >>"))
+    objs.append((23, b"<< /Title <" + hex_title("第三章") + b"> /Parent 20 0 R "
+                     b"/Prev 22 0 R /Next 25 0 R /Dest /chap3 >>"))
+    objs.append((25, b"<< /Title (Cover) /Parent 20 0 R /Prev 23 0 R "
+                     b"/Dest (cover) >>"))
+    objs.append((30, b"<< /Names [(cover) [3 0 R /Fit] (chap2) 31 0 R] >>"))
+    objs.append((31, b"<< /D [5 0 R /XYZ 0 792 0] >>"))
+    write(os.path.join(out, "pdf-outline.pdf"), _xref_table_pdf(objs, 1))
+
+
 def broken(out):
     rng = random.Random(20261211)
     m = load_tool("make_test_pdf")
@@ -426,6 +471,7 @@ def main():
     pptx(out)
     pdf(out)
     pdf_links(out)
+    pdf_outline(out)
     broken(out)
     print("\n样本目录:", os.path.abspath(out))
     print("下一步: bash tools/bench/run.sh")

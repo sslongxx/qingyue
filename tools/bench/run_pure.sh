@@ -4,7 +4,7 @@
 #
 #   bash tools/bench/run_pure.sh [样本目录]
 #
-# 包含十二组，全部只要 JDK（DocTypesProbe 用到 android.jar 里的 Uri 常量）：
+# 包含十四组，全部只要 JDK（DocTypesProbe 用到 android.jar 里的 Uri 常量）：
 #   1. EpubTextDiffProbe 旧 htmlToText（钉在探针里）vs 当前实现，逐字节比对；
 #   2. TxtDecodeProbe    复用解码器 vs new String，逐块比对 + 报耗时；
 #   3. ImageScaleProbe   图片下采样倍数的边界与溢出；
@@ -18,6 +18,8 @@
 #  10. FileScannerProbe  首页目录列举与排序：过滤、目录优先、名称/时间降序、空边界。
 #  11. ZoomGeometryProbe 缩放坐标换算：缩小状态水平居中、焦点锚点、PDF 链接归一化。
 #  12. SearchChaptersProbe 全文搜索与 TXT 章节：忽略大小写/偏移/截断、章节正反例、DOCX 搜索。
+#  13. PdfOutlineProbe   PDF 内置大纲：UTF-16 标题、层级、Dest/GoTo/命名目标。
+#  14. StorageCleanupProbe 缓存统计与清理：递归大小、清空保留目录、符号/缺失安全。
 # 各项都输出 *_RESULT=OK 才算过；任何一项失败，脚本以非 0 退出。
 set -uo pipefail
 
@@ -28,7 +30,7 @@ SAMPLES="${1:-$HERE/build/bench-samples}"
 WORK="$HERE/build/bench-pure"
 
 # 老目录里可能还没有新加的样本（比如 v2.9 的 pdf-links.pdf），缺了就重新生成一遍
-if [ ! -d "$SAMPLES" ] || [ ! -f "$SAMPLES/pdf-links.pdf" ]; then
+if [ ! -d "$SAMPLES" ] || [ ! -f "$SAMPLES/pdf-links.pdf" ] || [ ! -f "$SAMPLES/pdf-outline.pdf" ]; then
   echo "[pure] 样本缺失，重新生成: $SAMPLES"
   python3 "$HERE/tools/bench/make_samples.py" "$SAMPLES"
 fi
@@ -52,6 +54,8 @@ find "$WORK/classes" -name '*.class' -delete
   "$HERE/tools/probe/FileScannerProbe.java" \
   "$HERE/tools/probe/ZoomGeometryProbe.java" \
   "$HERE/tools/probe/SearchChaptersProbe.java" \
+  "$HERE/tools/probe/PdfOutlineProbe.java" \
+  "$HERE/tools/probe/StorageCleanupProbe.java" \
   "$HERE/java/com/QingYue/viewer/EpubLoader.java" \
   "$HERE/java/com/QingYue/viewer/TxtEncoding.java" \
   "$HERE/java/com/QingYue/viewer/ImageScale.java" \
@@ -68,7 +72,9 @@ find "$WORK/classes" -name '*.class' -delete
   "$HERE/java/com/QingYue/viewer/TextSearch.java" \
   "$HERE/java/com/QingYue/viewer/TxtChapters.java" \
   "$HERE/java/com/QingYue/viewer/DocxSearch.java" \
-  "$HERE/java/com/QingYue/viewer/TextCompat.java"
+  "$HERE/java/com/QingYue/viewer/TextCompat.java" \
+  "$HERE/java/com/QingYue/viewer/PdfOutline.java" \
+  "$HERE/java/com/QingYue/viewer/StorageCleanup.java"
 
 rc=0
 
@@ -95,5 +101,7 @@ run "书签编解码"             BookmarkProbe
 run "首页目录列举与排序"     FileScannerProbe
 run "缩放坐标换算"           ZoomGeometryProbe
 run "全文搜索与 Txt 章节"     SearchChaptersProbe
+run "PDF 内置大纲"           PdfOutlineProbe      "$SAMPLES"
+run "缓存清理"               StorageCleanupProbe
 
 exit $rc
