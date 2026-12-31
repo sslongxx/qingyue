@@ -77,7 +77,7 @@ jobs:
       - name: Check version consistency
         run: bash tools/check_version.sh
 
-      - name: Pure logic probes (12 groups)
+      - name: Pure logic probes (14 groups)
         run: bash tools/bench/run_pure.sh
 
       - name: API 26 compatibility check

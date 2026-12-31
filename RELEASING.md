@@ -127,7 +127,7 @@ apksigner verify --print-certs dist/qingyue-vX.Y.apk | grep "SHA-256 digest"
 
 1. `bash tools/check_version.sh`：核对 `AndroidManifest.xml`、`build.sh` 与
    README / CHANGELOG 顶部版本号是否一致；
-2. `bash tools/bench/run_pure.sh`：12 组纯逻辑回归；
+2. `bash tools/bench/run_pure.sh`：14 组纯逻辑回归；
 3. `bash tools/api26_compat_check.sh` / `tools/api28_compat_check.sh`：低版本 API 兼容审计；
 4. `SIGN=0 bash build.sh`：在 GitHub runner 的 x86_64 Android SDK 工具链上编译出未签名 APK；
 5. `aapt2 dump badging` 检查元数据，并把未签名 APK 上传为 artifact（保留 7 天）。
