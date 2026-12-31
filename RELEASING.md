@@ -121,15 +121,22 @@ apksigner verify --print-certs dist/qingyue-vX.Y.apk | grep "SHA-256 digest"
 
 ## 关于 GitHub Actions
 
-仓库目前**没有**内置 CI：`build.sh` 是为 aarch64 的 Termux 环境写的（本机 aapt2 + 纯 Java
-d8/apksigner），而 GitHub 的 runner 是 x86_64，需要换成 SDK build-tools 里的 aapt2/d8 才能跑。
+仓库内置了 CI：`.github/workflows/ci.yml`，在 push 到 `main`、PR 和手动触发时运行。
 
-以后要加自动化构建，思路是：
+每次会依次做：
 
-- workflow 里用 `sdkmanager` 装 `build-tools`，把 `build.sh` 里的工具路径参数化；
-- keystore 转 base64 存到仓库 **Secrets**（`KEYSTORE_BASE64`），密码存 `KEYSTORE_PASS`；
-- job 里解码 keystore、构建、`apksigner sign`，把 APK 作为 artifact 上传；
-- 千万不要把 keystore 直接写进 workflow 或仓库文件。
+1. `bash tools/check_version.sh`：核对 `AndroidManifest.xml`、`build.sh` 与
+   README / CHANGELOG 顶部版本号是否一致；
+2. `bash tools/bench/run_pure.sh`：12 组纯逻辑回归；
+3. `bash tools/api26_compat_check.sh` / `tools/api28_compat_check.sh`：低版本 API 兼容审计；
+4. `SIGN=0 bash build.sh`：在 GitHub runner 的 x86_64 Android SDK 工具链上编译出未签名 APK；
+5. `aapt2 dump badging` 检查元数据，并把未签名 APK 上传为 artifact（保留 7 天）。
+
+workflow 里用 `sdkmanager` 安装 `platforms;android-36`、`platforms;android-28` 并使用
+`build-tools` 里最新的 `aapt2/d8/apksigner`；因为 `build.sh` 的 `SIGN=0` 路径不碰
+`keystore/`，CI 不需要也不应该保存签名密钥。正式签名发布仍在本机用 `keystore/pdfviewer.jks`
+构建（见上文），如果以后要自动化签名发布，再把 keystore 转 base64 存 GitHub Secrets
+（`KEYSTORE_BASE64` / `KEYSTORE_PASS`），并在 job 里临时解码，绝不能直接写进仓库或 workflow。
 
 ## 换密钥？
 
