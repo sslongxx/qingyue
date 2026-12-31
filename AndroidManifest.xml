@@ -8,8 +8,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.QingYue.viewer"
-    android:versionCode="61"
-    android:versionName="2.12.1">
+    android:versionCode="62"
+    android:versionName="2.13.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
 

@@ -27,10 +27,13 @@ public final class DocxSearch {
 
     public static final class Result {
         public final List<Hit> hits;
+        /** 与 hits 一一对应的上下文片段（结果列表用）。 */
+        public final List<String> snippets;
         public final boolean truncated;
 
-        Result(List<Hit> hits, boolean truncated) {
+        Result(List<Hit> hits, List<String> snippets, boolean truncated) {
             this.hits = hits;
+            this.snippets = snippets;
             this.truncated = truncated;
         }
     }
@@ -57,25 +60,34 @@ public final class DocxSearch {
 
     /** 在整篇文档里搜索，最多 max 个命中；按段落顺序返回。 */
     public static Result search(DocxModel doc, String query, int max) {
+        return search(doc, query, max, null);
+    }
+
+    public static Result search(DocxModel doc, String query, int max, TextSearch.Cancel cancel) {
         List<Hit> hits = new ArrayList<Hit>();
+        List<String> snippets = new ArrayList<String>();
         if (doc == null || query == null || query.length() == 0 || max <= 0) {
-            return new Result(hits, false);
+            return new Result(hits, snippets, false);
         }
         List<DocxModel.Para> paras = doc.flattenParas();
         boolean truncated = false;
         for (int i = 0; i < paras.size(); i++) {
+            if (cancel != null && cancel.isCancelled()) break;
             String text = paraDisplayText(paras.get(i));
             if (text.length() < query.length()) continue;
             TextSearch.Result r = TextSearch.findAll(text, query,
                     Math.max(0, max - hits.size()));
             for (int k = 0; k < r.starts.length; k++) {
-                hits.add(new Hit(i, r.starts[k], r.starts[k] + query.length()));
+                int s = r.starts[k];
+                hits.add(new Hit(i, s, s + query.length()));
+                snippets.add(TextSearch.snippet(text, s, s + query.length(), 22));
             }
             if (hits.size() >= max) {
                 truncated = r.truncated;
                 if (!truncated) {
                     // 当前段正好用完上限：再看后面是否还有命中，避免刚好 max 个也显示成 max+
                     for (int j = i + 1; j < paras.size(); j++) {
+                        if (cancel != null && cancel.isCancelled()) break;
                         String rest = paraDisplayText(paras.get(j));
                         if (TextSearch.indexOfIgnoreCase(rest, query, 0) >= 0) {
                             truncated = true;
@@ -86,6 +98,6 @@ public final class DocxSearch {
                 break;
             }
         }
-        return new Result(hits, truncated);
+        return new Result(hits, snippets, truncated);
     }
 }

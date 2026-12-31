@@ -1,6 +1,8 @@
 package com.QingYue.viewer;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -13,6 +15,9 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 阅读页全文搜索条（v2.12.0，v2.12.1 从 ReaderActivity 抽出）。
@@ -44,6 +49,8 @@ final class ReaderSearchController {
     private boolean truncated;
     private int baseTop = -1;
     private Runnable pending;
+    private final List<String> snippets = new ArrayList<String>();
+    private TextSearch.Cancel activeCancel;
 
     ReaderSearchController(Activity host, View searchBar, View topBar, View quickBar,
                            TxtView txtView, DocxView docxView) {
@@ -108,11 +115,13 @@ final class ReaderSearchController {
         if (!active) return;
         active = false;
         seq++;
+        if (activeCancel != null) activeCancel.cancel();
         if (pending != null) handler.removeCallbacks(pending);
         input.setText("");
         countView.setText("");
         matchCount = 0;
         activeIndex = 0;
+        snippets.clear();
         txtView.clearSearch();
         docxView.clearSearch();
         searchBar.setVisibility(View.GONE);
@@ -131,6 +140,7 @@ final class ReaderSearchController {
     void destroy() {
         seq++;
         active = false;
+        if (activeCancel != null) activeCancel.cancel();
         if (pending != null) handler.removeCallbacks(pending);
         handler.removeCallbacksAndMessages(null);
     }
@@ -163,6 +173,12 @@ final class ReaderSearchController {
                     return true;
                 }
                 return false;
+            }
+        });
+        countView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showResults();
             }
         });
         View prev = searchBar.findViewById(R.id.searchPrev);
@@ -218,7 +234,10 @@ final class ReaderSearchController {
         String q = input.getText().toString().trim();
         if (q.length() == 0) {
             seq++;
+            if (activeCancel != null) activeCancel.cancel();
             matchCount = 0;
+            activeIndex = 0;
+            snippets.clear();
             countView.setText("");
             txtView.clearSearch();
             docxView.clearSearch();
@@ -232,6 +251,9 @@ final class ReaderSearchController {
         final String query = input.getText().toString().trim();
         if (query.length() == 0) return;
         final int mySeq = ++seq;
+        if (activeCancel != null) activeCancel.cancel();
+        final TextSearch.Cancel cancel = new TextSearch.Cancel();
+        activeCancel = cancel;
         countView.setText("…");
         if (txtView.getVisibility() == View.VISIBLE) {
             final TxtDocument doc = txtView.documentNow();
@@ -239,18 +261,20 @@ final class ReaderSearchController {
                 countView.setText(host.getString(R.string.overview_unavailable));
                 return;
             }
-            loadInBackground("search-txt", new BackgroundLoad.Job<TextSearch.Result>() {
+            loadInBackground("search-txt", new BackgroundLoad.Job<TxtDocument.SearchOutcome>() {
                 @Override
-                public TextSearch.Result run() {
-                    return doc.findMatches(query, MAX_MATCHES);
+                public TxtDocument.SearchOutcome run() {
+                    return doc.findMatches(query, MAX_MATCHES, cancel);
                 }
-            }, new BackgroundLoad.Done<TextSearch.Result>() {
+            }, new BackgroundLoad.Done<TxtDocument.SearchOutcome>() {
                 @Override
-                public void run(TextSearch.Result r) {
+                public void run(TxtDocument.SearchOutcome r) {
                     if (!active || mySeq != seq) return;
                     matchCount = r.starts.length;
                     truncated = r.truncated;
                     activeIndex = 0;
+                    snippets.clear();
+                    for (int i = 0; i < r.snippets.length; i++) snippets.add(r.snippets[i]);
                     txtView.setSearch(query, r.starts, r.starts.length == 0 ? -1 : 0);
                     if (r.starts.length > 0) txtView.setActiveSearchMatch(0);
                     updateCount();
@@ -272,7 +296,7 @@ final class ReaderSearchController {
             loadInBackground("search-docx", new BackgroundLoad.Job<DocxSearch.Result>() {
                 @Override
                 public DocxSearch.Result run() {
-                    return DocxSearch.search(model, query, MAX_MATCHES);
+                    return DocxSearch.search(model, query, MAX_MATCHES, cancel);
                 }
             }, new BackgroundLoad.Done<DocxSearch.Result>() {
                 @Override
@@ -281,6 +305,8 @@ final class ReaderSearchController {
                     matchCount = r.hits.size();
                     truncated = r.truncated;
                     activeIndex = 0;
+                    snippets.clear();
+                    snippets.addAll(r.snippets);
                     docxView.setSearch(query, r.hits, r.hits.isEmpty() ? -1 : 0);
                     updateCount();
                 }
@@ -297,13 +323,41 @@ final class ReaderSearchController {
 
     private void stepMatch(int delta) {
         if (!active || matchCount <= 0) return;
-        activeIndex = (activeIndex + delta + matchCount) % matchCount;
+        jumpTo((activeIndex + delta + matchCount) % matchCount);
+    }
+
+    private void jumpTo(int index) {
+        if (!active || matchCount <= 0) return;
+        if (index < 0) index = 0;
+        if (index >= matchCount) index = matchCount - 1;
+        activeIndex = index;
         if (txtView.getVisibility() == View.VISIBLE) {
             txtView.setActiveSearchMatch(activeIndex);
         } else if (docxView.getVisibility() == View.VISIBLE) {
             docxView.setActiveSearchHit(activeIndex);
         }
         updateCount();
+    }
+
+    /** 点搜索计数弹出结果列表：显示上下文片段，点一条直接跳过去。 */
+    private void showResults() {
+        if (!active || matchCount <= 0 || snippets.isEmpty()) return;
+        final String[] items = new String[snippets.size()];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = (i + 1) + ". " + snippets.get(i);
+        }
+        String title = host.getString(truncated ? R.string.search_results_capped
+                : R.string.search_results_count, matchCount);
+        new AlertDialog.Builder(host)
+                .setTitle(title)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        jumpTo(which);
+                    }
+                })
+                .setNegativeButton(R.string.close, null)
+                .show();
     }
 
     private void updateCount() {

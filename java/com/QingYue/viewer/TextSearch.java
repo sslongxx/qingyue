@@ -12,6 +12,19 @@ import java.util.List;
  */
 public final class TextSearch {
 
+    /** 可跨线程的取消标记（搜索重开 / 关闭时停掉旧扫描）。 */
+    public static final class Cancel {
+        private volatile boolean cancelled;
+
+        public void cancel() {
+            cancelled = true;
+        }
+
+        public boolean isCancelled() {
+            return cancelled;
+        }
+    }
+
     public static final class Result {
         public final int[] starts;
         public final boolean truncated;
@@ -23,6 +36,37 @@ public final class TextSearch {
     }
 
     private TextSearch() {
+    }
+
+    /**
+     * 取一段命中附近的上下文作为结果列表文案：空白折叠成单个空格，
+     * 被前后截断时补省略号。纯函数，便于探针固定格式。
+     */
+    public static String snippet(String text, int start, int end, int radius) {
+        if (text == null || text.length() == 0) return "";
+        int len = text.length();
+        int s = Math.max(0, Math.min(len, start));
+        int e = Math.max(s, Math.min(len, end));
+        int from = Math.max(0, s - Math.max(0, radius));
+        int to = Math.min(len, e + Math.max(0, radius));
+        String raw = text.substring(from, to);
+        StringBuilder sb = new StringBuilder(raw.length() + 2);
+        boolean space = false;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\r' || c == '\n' || c == '\t' || c == '\u000B' || c == '\f' || c == ' ') {
+                space = sb.length() > 0;
+            } else {
+                if (space) {
+                    sb.append(' ');
+                    space = false;
+                }
+                sb.append(c);
+            }
+        }
+        if (from > 0) sb.insert(0, "…");
+        if (to < len) sb.append("…");
+        return sb.toString();
     }
 
     /** 从 from 开始忽略大小写找 query；找不到返回 -1。 */

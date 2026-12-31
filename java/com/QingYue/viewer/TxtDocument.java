@@ -478,34 +478,55 @@ final class TxtDocument {
         }
     }
 
-    /** 全文搜索：返回命中在解码字符流中的绝对偏移（后台线程可调用）。 */
-    TextSearch.Result findMatches(final String query, final int max) {
+    static final class SearchOutcome {
+        final int[] starts;
+        final String[] snippets;
+        final boolean truncated;
+
+        SearchOutcome(int[] starts, String[] snippets, boolean truncated) {
+            this.starts = starts;
+            this.snippets = snippets;
+            this.truncated = truncated;
+        }
+    }
+
+    /** 全文搜索：返回命中绝对偏移 + 附近片段（后台线程可调用，支持取消）。 */
+    SearchOutcome findMatches(final String query, final int max, final TextSearch.Cancel cancel) {
         if (query == null || query.length() == 0 || max <= 0) {
-            return new TextSearch.Result(new int[0], false);
+            return new SearchOutcome(new int[0], new String[0], false);
         }
         final int[] found = new int[max];
+        final String[] foundSnippets = new String[max];
         final int[] count = new int[]{0};
         final boolean[] truncated = new boolean[]{false};
         scanChunks(new ChunkVisitor() {
             @Override
             public boolean visit(int index, String text) {
+                if (cancel != null && cancel.isCancelled()) return false;
                 int from = 0;
                 while (from <= text.length() - query.length()) {
+                    if (cancel != null && cancel.isCancelled()) return false;
                     int pos = TextSearch.indexOfIgnoreCase(text, query, from);
                     if (pos < 0) break;
                     if (count[0] >= max) {
                         truncated[0] = true;
                         return false;
                     }
-                    found[count[0]++] = chunkChar[index] + pos;
+                    found[count[0]] = chunkChar[index] + pos;
+                    foundSnippets[count[0]] = TextSearch.snippet(text, pos,
+                            pos + query.length(), 22);
+                    count[0]++;
                     from = pos + query.length();
                 }
                 return true;
             }
         });
-        int[] out = new int[count[0]];
-        System.arraycopy(found, 0, out, 0, count[0]);
-        return new TextSearch.Result(out, truncated[0]);
+        int n = count[0];
+        int[] out = new int[n];
+        String[] snippets = new String[n];
+        System.arraycopy(found, 0, out, 0, n);
+        System.arraycopy(foundSnippets, 0, snippets, 0, n);
+        return new SearchOutcome(out, snippets, truncated[0]);
     }
 
     /** 识别 TXT 章节标题（后台线程可调用）；按文档顺序返回。 */

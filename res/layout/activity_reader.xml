@@ -202,10 +202,16 @@
         <TextView
             android:id="@+id/searchCount"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_height="36dp"
             android:layout_marginStart="4dp"
-            android:minWidth="38dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/search_results"
+            android:focusable="true"
             android:gravity="center"
+            android:minWidth="38dp"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
             android:textColor="?attr/subText"
             android:textSize="11.5sp" />
 

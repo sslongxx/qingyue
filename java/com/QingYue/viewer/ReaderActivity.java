@@ -94,6 +94,8 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
     private ReaderTxtChapters txtChaptersUi;
     /** 全文搜索条（v2.12.1 抽成独立控制器，支持 TXT / EPUB / DOCX）。 */
     private ReaderSearchController searchUi;
+    /** PDF 内置大纲（v2.13.0）。 */
+    private ReaderPdfOutline pdfOutlineUi;
 
     public static void open(Context c, Uri uri, File file) {
         Intent i = new Intent(c, ReaderActivity.class);
@@ -117,6 +119,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
         setContentView(R.layout.activity_reader);
 
         pageView = (PdfPageView) findViewById(R.id.pageView);
+        pdfOutlineUi = new ReaderPdfOutline(this, pageView);
         docxView = (DocxView) findViewById(R.id.docxView);
         txtView = (TxtView) findViewById(R.id.txtView);
         quickBar = findViewById(R.id.quickBar);
@@ -391,6 +394,7 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
      * 而 openXxx 都是异步的（后台线程），调用顺序对它没有影响。
      */
     private void routeByType(int type, File file, Uri uri) {
+        pdfOutlineUi.reset();
         // v2.11.0：首页可按「查看时间」排序，打开支持的文档时记下本次查看时间
         if (docKey != null && (type == DocItem.TYPE_PDF || type == DocItem.TYPE_DOCX
                 || type == DocItem.TYPE_TXT || type == DocItem.TYPE_EPUB
@@ -444,8 +448,12 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                 setOverviewButton(R.drawable.ic_grid, getString(R.string.overview));
                 showReader(pageView);
                 updateControls();
-                if (file != null) pageView.openFile(file);
-                else openUri(uri);
+                if (file != null) {
+                    pageView.openFile(file);
+                    pdfOutlineUi.load(file);
+                } else {
+                    openUri(uri);
+                }
                 break;
             case DocItem.TYPE_PPT:
                 showUnsupported(getString(R.string.ppt_unsupported));
@@ -783,6 +791,15 @@ public class ReaderActivity extends Activity implements PdfPageView.PdfListener 
                             openOverview();
                         }
                     }));
+            if (pdfOutlineUi.hasEntries()) {
+                rows.add(ReaderMorePanel.row(R.drawable.ic_toc, getString(R.string.pdf_outline),
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                pdfOutlineUi.show();
+                            }
+                        }));
+            }
             rows.add(ReaderMorePanel.row(R.drawable.ic_jump, getString(R.string.jump),
                     new Runnable() {
                         @Override

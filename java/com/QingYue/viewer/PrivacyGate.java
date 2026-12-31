@@ -121,6 +121,11 @@ final class PrivacyGate {
         showText(host, R.string.user_agreement, R.raw.user_agreement);
     }
 
+    /** 设置页「关于 → 开源许可」：直接展示打包进 res/raw 的 MIT 许可证。 */
+    static void showLicense(Activity host) {
+        showText(host, R.string.open_source_license, R.raw.license);
+    }
+
     /** 条款全文对话框：可滚动，长文不会撑破屏幕。 */
     private static void showText(Activity host, int titleRes, int rawRes) {
         float d = host.getResources().getDisplayMetrics().density;

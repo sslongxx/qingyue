@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 
+import java.util.Map;
+
 /** 极简本地设置：夜间模式、上次目录、每份文档的阅读位置。全部仅存本机。 */
 public final class Prefs {
 
@@ -199,6 +201,29 @@ public final class Prefs {
     public void setBookmarks(String key, String encoded) {
         if (key == null || key.isEmpty()) return;
         sp.edit().putString("bm:" + Keys.digest(key), encoded).apply();
+    }
+
+    /**
+     * 清除所有文档的阅读记录：阅读进度、缩放倍率、查看时间、书签、查看记录版本号（v2.13.0）。
+     * 不删除文档文件、不重置界面/外观偏好、字号等设置。
+     */
+    public void clearReadingRecords() {
+        Map<String, ?> all = sp.getAll();
+        SharedPreferences.Editor ed = sp.edit();
+        boolean changed = false;
+        for (String key : all.keySet()) {
+            if (key.startsWith("page2:") || key.startsWith("zoom2:")
+                    || key.startsWith("seen2:") || key.startsWith("bm:")
+                    || key.startsWith("page:") || key.startsWith("zoom:")) {
+                ed.remove(key);
+                changed = true;
+            }
+        }
+        if (all.containsKey("viewedRev")) {
+            ed.remove("viewedRev");
+            changed = true;
+        }
+        if (changed) ed.apply();
     }
 
     /** 是否已确认隐私政策（首次启动弹窗点过"同意并继续"）。 */

@@ -128,12 +128,34 @@
     <string name="search_prev">上一个</string>
     <string name="search_next">下一个</string>
     <string name="search_close">关闭搜索</string>
+    <string name="search_results">搜索结果</string>
+    <string name="search_results_count">搜索结果（%1$d 处）</string>
+    <string name="search_results_capped">搜索结果（前 %1$d 处）</string>
     <string name="chapter_toc">章节目录</string>
     <string name="no_chapters">未识别到章节</string>
+    <string name="pdf_outline">文档目录</string>
+    <string name="no_outline">这份 PDF 没有内置目录</string>
     <string name="follow_system">跟随系统深色模式</string>
     <string name="follow_system_hint">系统为深色时，首页与阅读页都使用深色</string>
     <string name="main_night">夜间模式</string>
     <string name="main_night_hint">控制首页与设置页；阅读页在右上角单独切换</string>
+    <string name="clear_cache">清除缓存</string>
+    <string name="clear_cache_hint">分享导入的临时副本与 EPUB 解析缓存</string>
+    <string name="cache_used">当前占用 %1$s</string>
+    <string name="no_cache">暂无缓存</string>
+    <string name="clear_cache_title">清除缓存？</string>
+    <string name="clear_cache_msg">将删除分享导入的临时副本与 EPUB 解析缓存，不影响阅读进度、书签和设置。</string>
+    <string name="cache_cleared">已清除缓存</string>
+    <string name="clear_records">清除阅读记录</string>
+    <string name="clear_records_hint">阅读进度、查看时间、书签与缩放倍率</string>
+    <string name="clear_records_title">清除阅读记录？</string>
+    <string name="clear_records_msg">将清除所有文档的阅读进度、查看时间、书签与缩放倍率；文档文件和应用设置不受影响。此操作不可恢复。</string>
+    <string name="clear_action">清除</string>
+    <string name="records_cleared">已清除阅读记录</string>
+    <string name="version_label">版本</string>
+    <string name="version_value">v%1$s（versionCode %2$d）</string>
+    <string name="open_source_license">开源许可</string>
+    <string name="license_hint">MIT License · 零第三方库</string>
     <string name="privacy_load_failed">条款文本读取失败。完整内容见开源仓库 docs 目录。</string>
 
     <!-- 所有文件访问权限的说明（v2.9.6） -->
